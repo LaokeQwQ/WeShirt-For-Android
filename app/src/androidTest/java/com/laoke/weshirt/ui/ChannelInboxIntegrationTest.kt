@@ -296,8 +296,10 @@ class ChannelInboxIntegrationTest {
         compose.onNodeWithTag("assistant-tab:2").performScrollTo().performClick()
         compose.onNodeWithTag("assistant-error:memory").assertIsDisplayed()
         val otherPanels = requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" }
+        val memoryRequests = requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" }
         memoryRecovered = true
-        compose.onNodeWithTag("assistant-retry:memory").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("assistant-retry:memory").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" } > memoryRequests }
         compose.waitUntil(10_000) { vm.state.value.assistant.panels["memory"]?.data?.str("note") == "已恢复的个人备注" }
         compose.onNodeWithText("已恢复的个人备注").performScrollTo().assertIsDisplayed()
         assertEquals("A panel retry must not reload unrelated assistant panels", otherPanels, requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" })
