@@ -267,7 +267,8 @@ class ChannelInboxIntegrationTest {
         compose.waitUntil(3_000) { vm.state.value.messages.any { it.mine && it.text == "原生发送即时刷新" } }
         assertEquals("原生发送即时刷新", sentText)
         assertTrue(requests.any { it.requestUrl!!.encodedPath == "/api/messages" && it.method == "POST" && it.getHeader("Idempotency-Key") != null })
-        compose.onNodeWithText("所有频道").performClick()
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        androidx.test.espresso.Espresso.pressBack()
         compose.onNodeWithTag("channel-directory").assertIsDisplayed()
         assertTrue("Unread older messages remain visible on return", vm.state.value.channels.single().unreadCount > 0)
         compose.runOnIdle { showWholeApp = true }
@@ -303,6 +304,8 @@ class ChannelInboxIntegrationTest {
         captureScreen("native-assistant-partial-retry")
         compose.onNodeWithTag("navigation:2").performClick()
         compose.onNodeWithTag("channel-directory").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("navigation:0").assertIsSelected()
     }
 
     private fun captureDirectoryEvidence() {

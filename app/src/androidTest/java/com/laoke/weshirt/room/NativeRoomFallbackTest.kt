@@ -77,6 +77,25 @@ class NativeRoomFallbackTest {
         }
     }
 
+    @Test fun switchingSceneModesPreservesListLayoutAndClosesThePreviousSelection() {
+        val machine = Machine("mode-machine", "视图测试机", "1", "washer", "idle", null, "", false, false, "")
+        var selected = ""
+        compose.setContent {
+            WeShirtTheme("light", "blue") {
+                RoomScreen(AppState(building = "test", machines = listOf(machine)), { selected = it.id }, {},
+                    onViewChanged = { selected = "" })
+            }
+        }
+        compose.onNodeWithTag("room-slot:1").performClick()
+        compose.runOnIdle { assertEquals(machine.id, selected) }
+        compose.onNodeWithTag("room-mode-list").performClick()
+        compose.runOnIdle { assertEquals("", selected) }
+        compose.onNodeWithTag("machine-layout-cards").performClick().assertIsOn()
+        compose.onNodeWithTag("room-mode-3d").performClick()
+        compose.onNodeWithTag("room-mode-list").performClick()
+        compose.onNodeWithTag("machine-layout-cards").assertIsOn()
+    }
+
     private fun findRoom(view: View): LaundryRoomView? {
         if (view is LaundryRoomView) return view
         if (view is ViewGroup) for (index in 0 until view.childCount) {

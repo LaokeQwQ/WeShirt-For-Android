@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,6 +75,10 @@ import java.util.UUID
         }
     }
     DisposableEffect(Unit) { onDispose { vm.channelConnection(false) } }
+    fun openDirectory() {
+        directory = true
+        vm.channelConnection(false)
+    }
     if (state.profile == null) {
         if (state.sessionRestoring) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("正在恢复账号…") }
         else EmptyPanel("和楼里的朋友聊聊", "登录后可查看公共频道和自己的住宿楼频道。", Icons.Outlined.ChatBubbleOutline, "钉钉登录", login)
@@ -108,6 +113,13 @@ import java.util.UUID
     var channelAvatar by remember(scope) { mutableStateOf(false) }
     var attachmentModal by remember(scope) { mutableStateOf(false) }
     var avatarModal by remember(scope) { mutableStateOf(false) }
+    BackHandler {
+        when {
+            channelAvatar -> channelAvatar = false
+            state.discussionMachine.isNotBlank() -> vm.channel(state.channel)
+            else -> openDirectory()
+        }
+    }
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     val minimumVisiblePixels = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.roundToPx() }
     LaunchedEffect(scope, owner) {
@@ -138,7 +150,7 @@ import java.util.UUID
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { directory = true; vm.channelConnection(false); vm.refreshChannels() }) { Text("所有频道") }
+            TextButton(onClick = ::openDirectory) { Text("所有频道") }
             Text(if (connected) "实时连接" else "定期同步", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
             if (state.channels.find { it.code == state.channel }?.canManageAvatar == true) TextButton(onClick = { channelAvatar = !channelAvatar }) { Text("频道头像") }
         }
@@ -228,6 +240,7 @@ import java.util.UUID
                         } finally { cleanup() }
                     }
                 }, onError = vm::message, onModalVisibility = { attachmentModal = it }, content = { actions ->
+            BackHandler(enabled = actions.expanded, onBack = actions.close)
             Column(Modifier.fillMaxWidth().imePadding()) {
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

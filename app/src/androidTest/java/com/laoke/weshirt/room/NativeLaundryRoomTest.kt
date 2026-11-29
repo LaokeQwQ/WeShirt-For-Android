@@ -99,9 +99,10 @@ class NativeLaundryRoomTest {
             selected.set(null)
             val center = onMain { room.machineScreenPosition(machine.id) }
             assertNotNull("Initial framing must show the door for ${machine.slot}", center)
-            onMain { tap(room, requireNotNull(center).x, center.y) }
-            await("Door ${machine.slot} did not dispatch a business id") { selected.get() != null }
-            assertEquals(machine.id, selected.get())
+            onMain {
+                tap(room, requireNotNull(center).x, center.y)
+                assertEquals("Door ${machine.slot} must respond as soon as the finger is released", machine.id, selected.get())
+            }
         }
         assertTrue(errors.get().isEmpty())
     }
@@ -122,27 +123,43 @@ class NativeLaundryRoomTest {
         assertTrue(errors.get().isEmpty())
     }
 
-    @Test fun pendingTapCannotOpenADifferentMachineAfterPauseOrLayoutChange() = withRoom { _, room, _ ->
+    @Test fun unfinishedGestureCannotOpenADifferentMachineAfterPauseOrLayoutChange() = withRoom { _, room, _ ->
         await("Scene did not become ready") { snapshot(room).renderedFrames > 0 }
         val selected = AtomicReference<String?>(null)
         onMain {
             room.onMachineSelected = selected::set
             val center = requireNotNull(room.machineScreenPosition("native-machine-4"))
-            tap(room, center.x, center.y)
+            val time = SystemClock.uptimeMillis()
+            sendTouch(room, time, MotionEvent.ACTION_DOWN, center.x, center.y)
             room.lifecyclePause()
+            sendTouch(room, time, MotionEvent.ACTION_UP, center.x, center.y)
         }
-        SystemClock.sleep(400)
-        assertNull("A paused scene must cancel its delayed single-tap action", selected.get())
+        assertNull("Pausing a scene must cancel an unfinished gesture", selected.get())
         val paused = snapshot(room).renderedFrames
         onMain { room.lifecycleResume() }
         await("Scene did not resume") { snapshot(room).renderedFrames > paused }
         onMain {
             val center = requireNotNull(room.machineScreenPosition("native-machine-4"))
-            tap(room, center.x, center.y)
+            val time = SystemClock.uptimeMillis()
+            sendTouch(room, time, MotionEvent.ACTION_DOWN, center.x, center.y)
             room.setMachines(originalMachines().map { it.copy(id = "replacement-${it.id}") })
+            sendTouch(room, time, MotionEvent.ACTION_UP, center.x, center.y)
         }
-        SystemClock.sleep(400)
         assertNull("A tap on the previous layout must not select its replacement", selected.get())
+    }
+
+    @Test fun draggingAcrossADoorDoesNotOpenIt() = withRoom { _, room, _ ->
+        await("Scene did not become ready") { snapshot(room).renderedFrames > 0 }
+        val selected = AtomicReference<String?>(null)
+        onMain {
+            room.onMachineSelected = selected::set
+            val center = requireNotNull(room.machineScreenPosition("native-machine-4"))
+            val time = SystemClock.uptimeMillis()
+            sendTouch(room, time, MotionEvent.ACTION_DOWN, center.x, center.y)
+            sendTouch(room, time, MotionEvent.ACTION_MOVE, center.x + 85, center.y)
+            sendTouch(room, time, MotionEvent.ACTION_UP, center.x + 85, center.y)
+        }
+        assertNull(selected.get())
     }
 
     @Test fun aRecreatedNativeSurfaceKeepsTheEngineAndRendersAgain() = withRoom { _, room, errors ->
@@ -285,10 +302,13 @@ class NativeLaundryRoomTest {
 
     private fun tap(room: LaundryRoomView, x: Float, y: Float) {
         val time = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_UP, x, y, 0)
-        try { room.dispatchTouchEvent(down); room.dispatchTouchEvent(up) }
-        finally { down.recycle(); up.recycle() }
+        sendTouch(room, time, MotionEvent.ACTION_DOWN, x, y)
+        sendTouch(room, time, MotionEvent.ACTION_UP, x, y)
+    }
+
+    private fun sendTouch(room: LaundryRoomView, time: Long, action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y, 0)
+        try { room.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
     private fun snapshot(room: LaundryRoomView) = onMain { room.renderStatistics }

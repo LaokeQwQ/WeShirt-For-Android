@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -34,14 +35,15 @@ import com.laoke.weshirt.data.*
 import com.laoke.weshirt.room.*
 import kotlinx.coroutines.delay
 
-@Composable fun RoomScreen(state: AppState, onMachine: (Machine) -> Unit, onQuality: (String) -> Unit, allow3D: Boolean = true) {
+@Composable fun RoomScreen(state: AppState, onMachine: (Machine) -> Unit, onQuality: (String) -> Unit, allow3D: Boolean = true, onViewChanged: () -> Unit = {}) {
     var threeD by rememberSaveable(state.endpoint, state.building, allow3D) { mutableStateOf(allow3D) }
     var rendererUnavailable by rememberSaveable(state.endpoint, state.building) { mutableStateOf(false) }
-    var onlyFavorites by rememberSaveable { mutableStateOf(false) }
+    var onlyFavorites by rememberSaveable(state.endpoint, state.building) { mutableStateOf(false) }
+    val viewState = key(state.endpoint, state.building) { rememberSaveableStateHolder() }
     var renderer by remember { mutableStateOf<LaundryRoomView?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var facility by remember { mutableStateOf<RoomFacility?>(null) }
-    var selectedMachineId by rememberSaveable(state.endpoint, state.building) { mutableStateOf<String?>(null) }
+    var selectedMachineId by remember(state.endpoint, state.building) { mutableStateOf<String?>(null) }
     val owner = LocalLifecycleOwner.current
     val currentMachines by rememberUpdatedState(state.machines)
     val currentOnMachine by rememberUpdatedState(onMachine)
@@ -60,6 +62,11 @@ import kotlinx.coroutines.delay
         projectWebRoom(state.machines, now).let { room -> room.copy(machines = room.machines.map { it.copy(queueCount = counts[it.id] ?: 0) }) }
     }
     val showing3D = allow3D && threeD && !rendererUnavailable && projection.hasBoundMachines
+    LaunchedEffect(showing3D) {
+        selectedMachineId = null
+        facility = null
+        onViewChanged()
+    }
     DisposableEffect(owner, renderer) {
         val room = renderer
         val observer = LifecycleEventObserver { _, event -> when(event) { Lifecycle.Event.ON_RESUME -> room?.lifecycleResume(); Lifecycle.Event.ON_PAUSE -> room?.lifecyclePause(); Lifecycle.Event.ON_DESTROY -> room?.lifecyclePause(); else -> Unit } }
@@ -94,7 +101,7 @@ import kotlinx.coroutines.delay
                     released.dispose()
                     if(renderer === released) renderer = null
                 }, update = { it.setMachines(projection.machines); it.setPerformanceMode(runCatching { PerformanceMode.valueOf(state.quality) }.getOrDefault(PerformanceMode.AUTO)) })
-                FilledTonalIconButton(onClick = { renderer?.resetCamera() }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                FilledTonalIconButton(onClick = { selectedMachineId = null; renderer?.resetCamera() }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
                     Icon(Icons.Outlined.RestartAlt, "返回房间全景")
                 }
                 Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .94f), shape = RoundedCornerShape(12.dp)) {
@@ -119,23 +126,27 @@ import kotlinx.coroutines.delay
                 } },
                 compact = compact
             )
-            if (!compact) Text("拖动环视 · 双指缩放 · 双击全景", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!compact) Text("拖动环视 · 双指缩放 · 点按机器查看", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!compact && onlyFavorites && machines.isEmpty()) Text("在机器详情中收藏后，可在这里快速选择。", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
         }
-        if(!showing3D) MachineBoard(
-            machines = state.machines,
-            favorites = state.favorites,
-            now = now,
-            updatedAt = state.updatedAt,
-            onMachine = onMachine,
-            modifier = Modifier.weight(1f),
-            header = if(rendererUnavailable) ({
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("已切换机器列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { rendererUnavailable = false; threeD = true }) { Text("重试 3D") }
-                }
-            }) else null,
-        ) else if (!compact) FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!showing3D) {
+            viewState.SaveableStateProvider("machine-list") {
+                MachineBoard(
+                    machines = state.machines,
+                    favorites = state.favorites,
+                    now = now,
+                    updatedAt = state.updatedAt,
+                    onMachine = onMachine,
+                    modifier = Modifier.weight(1f),
+                    header = if (rendererUnavailable) ({
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("已切换机器列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { rendererUnavailable = false; threeD = true }) { Text("重试 3D") }
+                        }
+                    }) else null,
+                )
+            }
+        } else if (!compact) FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val idle = machines.count { it.state == "idle" && !it.suspectedUncollected }
             Text("${machines.size} 台机器", style = MaterialTheme.typography.labelLarge)
             Text("$idle 台空闲", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
@@ -244,7 +255,7 @@ internal fun RoomMachineShortcuts(machines: List<RoomMachine>, selectedId: Strin
                 OutlinedButton(
                     onClick = { onSelect(machine) }, enabled = bound,
                     modifier = Modifier.widthIn(min = 60.dp).heightIn(min = 52.dp).testTag("room-slot:${machine.slot}").semantics {
-                        contentDescription = "${machine.slot}号${if (machine.kind == "dryer") "烘干机" else "洗衣机"} · ${machine.label}"
+                        contentDescription = "${machine.slot.removePrefix("D")}号${if (machine.kind == "dryer") "烘干机" else "洗衣机"} · ${machine.label}"
                         stateDescription = status + if (selected) " · 已选择" else ""
                     },
                     shape = RoundedCornerShape(14.dp),
