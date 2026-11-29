@@ -663,15 +663,25 @@ internal class MeshBuilder {
     fun cylinder(x: Float, y: Float, z: Float, radius: Float, depth: Float, color: FloatArray, axisZ: Boolean = true, segments: Int = 28) {
         fun point(angle: Double, h: Double): Vec3 = if (axisZ) Vec3(x + cos(angle)*radius,y + sin(angle)*radius,z+h)
             else Vec3(x + cos(angle)*radius,y+h,z - sin(angle)*radius)
-        val frontCenter = if (axisZ) Vec3(x.toDouble(),y.toDouble(),z+depth/2.0) else Vec3(x.toDouble(),y+depth/2.0,z.toDouble())
-        val backCenter = if (axisZ) Vec3(x.toDouble(),y.toDouble(),z-depth/2.0) else Vec3(x.toDouble(),y-depth/2.0,z.toDouble())
+        val axis = if (axisZ) Vec3(0.0, 0.0, 1.0) else Vec3(0.0, 1.0, 0.0)
+        val half = depth / 2.0
+        val center = Vec3(x.toDouble(), y.toDouble(), z.toDouble())
+        val frontCenter = vertex(center + axis * half, axis, color)
+        val backCenter = vertex(center - axis * half, axis * -1.0, color)
+        val caps = positions.size / 3
         for (i in 0 until segments) {
             val a = i * Math.PI * 2 / segments
             val b = (i+1) * Math.PI * 2 / segments
-            val fa = point(a,depth/2.0); val fb = point(b,depth/2.0)
-            val ba = point(a,-depth/2.0); val bb = point(b,-depth/2.0)
-            triangle(frontCenter,fa,fb,color); triangle(backCenter,bb,ba,color)
-            quad(ba,bb,fb,fa,color)
+            vertex(point(a, half), axis, color)
+            vertex(point(a, -half), axis * -1.0, color)
+            val current = caps + i * 2
+            val next = caps + (i + 1) % segments * 2
+            indices.addAll(listOf(frontCenter, current, next, backCenter, next + 1, current + 1))
+        }
+        for (i in 0 until segments) {
+            val a = i * Math.PI * 2 / segments
+            val b = (i + 1) * Math.PI * 2 / segments
+            quad(point(a, -half), point(b, -half), point(b, half), point(a, half), color)
         }
     }
 
