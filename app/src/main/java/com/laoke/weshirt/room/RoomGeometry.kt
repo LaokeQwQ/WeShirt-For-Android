@@ -479,7 +479,7 @@ internal class MeshBuilder {
         val chrome = RoomGeometry.rgb(0xB9C5CA)
         cylinder(x, y, wallZ + .018f, .042f, .032f, chrome, segments = 12)
         cylinder(x, y, wallZ + .077f, .017f, .105f, chrome, segments = 10)
-        ellipsoid(x, y, wallZ + .125f, .018f, .018f, .019f, chrome)
+        ellipsoid(x, y, wallZ + .125f, .018f, .018f, .019f, chrome, turns = 8, bands = 4)
         cylinder(x, y - .028f, wallZ + .125f, .016f, .047f, chrome, axisZ = false, segments = 10)
         cylinder(x, y + .028f, wallZ + .042f, .013f, .042f, chrome, axisZ = false, segments = 8)
         beveledBox(x, y + .054f, wallZ + .042f, .077f, .018f, .023f, .006f, RoomGeometry.rgb(0x5489A3))
@@ -488,7 +488,7 @@ internal class MeshBuilder {
     fun hoseToCabinet(x: Float, top: Float, wallZ: Float, color: FloatArray) {
         val bottom = .94f
         cylinder(x, (top + bottom) / 2, wallZ, .011f, top - bottom, color, axisZ = false, segments = 8)
-        ellipsoid(x, bottom, wallZ, .011f, .011f, .011f, color)
+        ellipsoid(x, bottom, wallZ, .011f, .011f, .011f, color, turns = 6, bands = 4)
         cylinder(x, bottom, (wallZ - .30f) / 2, .011f, -.30f - wallZ, color, segments = 8)
     }
 
@@ -647,19 +647,29 @@ internal class MeshBuilder {
         torusArc(x,y,z,radius,tube,0f,(Math.PI*2).toFloat(),color,48)
 
     fun torusArc(x: Float, y: Float, z: Float, radius: Float, tube: Float, start: Float, end: Float, color: FloatArray, segments: Int = 14) {
-        fun point(a: Double, b: Double) = Vec3(x+(radius+tube*cos(b))*cos(a),y+(radius+tube*cos(b))*sin(a),z+tube*sin(b))
-        for (i in 0 until segments) for (j in 0 until 8) {
-            val a = start+(end-start)*i.toDouble()/segments; val an = start+(end-start)*(i+1).toDouble()/segments
-            val b = j*Math.PI*2/8; val bn = (j+1)*Math.PI*2/8
-            quad(point(a,b),point(an,b),point(an,bn),point(a,bn),color)
+        val sides = 8
+        val base = positions.size / 3
+        for (i in 0..segments) {
+            val a = start + (end - start) * i.toDouble() / segments
+            val spine = Vec3(x + radius * cos(a), y + radius * sin(a), z.toDouble())
+            for (j in 0 until sides) {
+                val b = j * Math.PI * 2 / sides
+                val normal = Vec3(cos(a) * cos(b), sin(a) * cos(b), sin(b))
+                vertex(spine + normal * tube.toDouble(), normal, color)
+                if (i == segments) continue
+                val row = base + i * sides
+                val current = row + j
+                val next = row + (j + 1) % sides
+                indices.addAll(listOf(current, current + sides, next + sides, current, next + sides, next))
+            }
         }
     }
 
-    fun ellipsoid(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, color: FloatArray) {
+    fun ellipsoid(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, color: FloatArray, turns: Int = 10, bands: Int = 7) {
         fun point(a: Double,b: Double) = Vec3(x+rx*cos(a)*sin(b),y+ry*cos(b),z+rz*sin(a)*sin(b))
-        for (i in 0 until 10) for (j in 0 until 7) {
-            val a=i*Math.PI*2/10; val an=(i+1)*Math.PI*2/10
-            val b=j*Math.PI/7; val bn=(j+1)*Math.PI/7
+        for (i in 0 until turns) for (j in 0 until bands) {
+            val a=i*Math.PI*2/turns; val an=(i+1)*Math.PI*2/turns
+            val b=j*Math.PI/bands; val bn=(j+1)*Math.PI/bands
             quad(point(a,b),point(an,b),point(an,bn),point(a,bn),color)
         }
     }

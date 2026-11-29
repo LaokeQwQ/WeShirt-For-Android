@@ -81,7 +81,8 @@ class RoomGeometryTest {
             RoomLayout.slots.map(RoomGeometry::door) + RoomLayout.slots.map { RoomGeometry.queueBuckets(it, 3) } +
             RoomLayout.slots.filterNot { it.dryer }.map(RoomGeometry::water) +
             (0..3).map(RoomGeometry::windowSash) + RoomGeometry.faucetWater()
-        assertTrue(meshes.sumOf { it.vertexCount } < 120_000)
+        val totalVertices = meshes.sumOf { it.vertexCount }
+        assertTrue("Complete room needs $totalVertices vertices, budget is 120000", totalVertices < 120_000)
         meshes.forEach { mesh ->
             assertTrue(mesh.vertexCount > 0)
             assertEquals(mesh.vertexCount * 3, mesh.normals.size)
