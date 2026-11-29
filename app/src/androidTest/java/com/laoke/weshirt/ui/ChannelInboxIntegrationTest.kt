@@ -267,7 +267,8 @@ class ChannelInboxIntegrationTest {
         compose.waitUntil(3_000) { vm.state.value.messages.any { it.mine && it.text == "原生发送即时刷新" } }
         assertEquals("原生发送即时刷新", sentText)
         assertTrue(requests.any { it.requestUrl!!.encodedPath == "/api/messages" && it.method == "POST" && it.getHeader("Idempotency-Key") != null })
-        compose.onNodeWithText("所有频道").performClick()
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        androidx.test.espresso.Espresso.pressBack()
         compose.onNodeWithTag("channel-directory").assertIsDisplayed()
         assertTrue("Unread older messages remain visible on return", vm.state.value.channels.single().unreadCount > 0)
         compose.runOnIdle { showWholeApp = true }
@@ -295,14 +296,18 @@ class ChannelInboxIntegrationTest {
         compose.onNodeWithTag("assistant-tab:2").performScrollTo().performClick()
         compose.onNodeWithTag("assistant-error:memory").assertIsDisplayed()
         val otherPanels = requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" }
+        val memoryRequests = requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" }
         memoryRecovered = true
-        compose.onNodeWithTag("assistant-retry:memory").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("assistant-retry:memory").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" } > memoryRequests }
         compose.waitUntil(10_000) { vm.state.value.assistant.panels["memory"]?.data?.str("note") == "已恢复的个人备注" }
         compose.onNodeWithText("已恢复的个人备注").performScrollTo().assertIsDisplayed()
         assertEquals("A panel retry must not reload unrelated assistant panels", otherPanels, requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" })
         captureScreen("native-assistant-partial-retry")
         compose.onNodeWithTag("navigation:2").performClick()
         compose.onNodeWithTag("channel-directory").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("navigation:0").assertIsSelected()
     }
 
     private fun captureDirectoryEvidence() {

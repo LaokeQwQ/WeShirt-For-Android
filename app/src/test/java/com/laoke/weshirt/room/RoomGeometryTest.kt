@@ -81,7 +81,8 @@ class RoomGeometryTest {
             RoomLayout.slots.map(RoomGeometry::door) + RoomLayout.slots.map { RoomGeometry.queueBuckets(it, 3) } +
             RoomLayout.slots.filterNot { it.dryer }.map(RoomGeometry::water) +
             (0..3).map(RoomGeometry::windowSash) + RoomGeometry.faucetWater()
-        assertTrue(meshes.sumOf { it.vertexCount } < 120_000)
+        val totalVertices = meshes.sumOf { it.vertexCount }
+        assertTrue("Complete room needs $totalVertices vertices, budget is 120000", totalVertices < 120_000)
         meshes.forEach { mesh ->
             assertTrue(mesh.vertexCount > 0)
             assertEquals(mesh.vertexCount * 3, mesh.normals.size)
@@ -123,12 +124,32 @@ class RoomGeometryTest {
     @Test fun pileHasAllThreeWebGarmentColorsAndNonFlatFolds() {
         val mesh = RoomGeometry.garments(0)
         val colors = mesh.colors.toList().chunked(4).map { it.take(3) }.toSet()
-        assertEquals(3, colors.size)
-        for (color in listOf(0x537BA6, 0xC68A7E, 0xF0EEE4)) assertTrue(RoomGeometry.rgb(color).take(3) in colors)
-        assertTrue(mesh.positions.toList().chunked(3).map { it[2] }.toSet().size > 10)
+        for (color in listOf(0x537BA6, 0xC68A7E, 0xF0EEE4)) {
+            val base = RoomGeometry.rgb(color)
+            val shades = colors.filter { shade ->
+                val ratio = shade.first() / base.first()
+                (1..2).all { abs(shade[it] - base[it] * ratio) < .0001f }
+            }
+            assertTrue("Each piece needs both fold shading and a distinct stitch shade", shades.size > 6)
+            assertTrue(shades.minOf { it[0] } < base[0] * .8f)
+        }
+        assertTrue(mesh.positions.toList().chunked(3).map { it[2] }.toSet().size > 40)
         assertTrue(mesh.normals.toList().chunked(3).all { normal -> normal.sumOf { (it * it).toDouble() } in .99..1.01 })
     }
 
+    @Test fun rotatingGarmentsClearLiftersWaterAndGlass() {
+        val positions = RoomGeometry.garments(0).positions
+        for (radius in listOf(.205f, .23f)) {
+            val scale = radius * .70f
+            for (i in positions.indices step 3) {
+                // Rotation preserves radius. Add the downward offset for the worst orientation.
+                val sweptRadius = kotlin.math.hypot(positions[i], positions[i + 1]) * scale + radius * .07f
+                assertTrue(sweptRadius < radius - .025f)
+                val depth = .247f + positions[i + 2] * scale
+                assertTrue(depth in .205f.. .31f)
+            }
+        }
+    }
     @Test fun faultGeometryAddsTheCrossWithoutChangingTheIdleMachineBody() {
         val slot = RoomLayout.slots.first()
         assertTrue(RoomGeometry.status(slot, RoomMachineState.FAULT).vertexCount > RoomGeometry.status(slot, RoomMachineState.IDLE).vertexCount)

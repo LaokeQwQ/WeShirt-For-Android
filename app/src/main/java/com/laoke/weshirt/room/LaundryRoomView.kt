@@ -135,7 +135,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     private var zoom = 1.0
     private var yawVelocity = 0.0
     private var touching = false
-    private var lastScaleAt = 0L
+    private var multiTouchGesture = false
     private var viewportWidth = 0
     private var viewportHeight = 0
     private var overviewFit: RoomOverview? = null
@@ -162,15 +162,14 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             zoom = (zoom / detector.scaleFactor).coerceIn(.46, 1.7)
             yawVelocity = 0.0
-            lastScaleAt = SystemClock.uptimeMillis()
             requestFrame()
             return true
         }
-    })
+    }).apply { isQuickScaleEnabled = false }
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean { interruptCameraFlight(); yawVelocity = 0.0; return true }
         override fun onScroll(first: MotionEvent?, current: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-            if (!scaling.isInProgress && current.pointerCount == 1) {
+            if (!multiTouchGesture && !scaling.isInProgress && current.pointerCount == 1) {
                 yaw = (yaw + distanceX * .0035).coerceIn(-Math.PI, Math.PI)
                 pitch = (pitch + distanceY * .0030).coerceIn(.16, 1.04)
                 requestFrame()
@@ -178,13 +177,13 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             return true
         }
         override fun onFling(first: MotionEvent?, current: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            if (!scaling.isInProgress && SystemClock.uptimeMillis() - lastScaleAt >= 300L && motionEnabled())
+            if (!multiTouchGesture && !scaling.isInProgress && motionEnabled())
                 yawVelocity = (-velocityX * .0017).coerceIn(-2.0, 2.0)
             requestFrame()
             return true
         }
-        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-            if (!canRender() || gestureLayoutVersion != layoutVersion || SystemClock.uptimeMillis() - lastScaleAt < 300L) return false
+        override fun onSingleTapUp(event: MotionEvent): Boolean {
+            if (!canRender() || gestureLayoutVersion != layoutVersion || multiTouchGesture) return false
             performClick()
             val ray = RoomLayout.screenRay(event.x, event.y, surfaceView.width, surfaceView.height, eye, target, fieldOfView)
             val machineSlot = positions.mapNotNull { slot -> slot.intersection(ray)?.let { slot to it } }.minByOrNull { it.second }
@@ -202,17 +201,20 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             } else machineSlot?.first?.slot?.let { id -> machines[id]?.let { focusMachine(it.id); onMachineSelected?.invoke(it.id) } }
             return true
         }
-        override fun onDoubleTap(event: MotionEvent): Boolean { resetCamera(); return true }
-    })
+    }).apply { setOnDoubleTapListener(null) }
 
     init {
-        contentDescription = "原生三维洗衣房，可拖动旋转、双指缩放、双击复位，点按机器查看详情"
+        contentDescription = "三维洗衣房，拖动旋转，双指缩放，点按机器查看详情"
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         surfaceView.setOnTouchListener { _, event ->
             touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { gestureLayoutVersion = layoutVersion; parent?.requestDisallowInterceptTouchEvent(true) }
-                MotionEvent.ACTION_POINTER_DOWN -> lastScaleAt = SystemClock.uptimeMillis()
+                MotionEvent.ACTION_DOWN -> {
+                    gestureLayoutVersion = layoutVersion
+                    multiTouchGesture = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> multiTouchGesture = true
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
             }
             scaling.onTouchEvent(event)
@@ -638,8 +640,8 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         val cy = cos(slot.yaw); val sy = sin(slot.yaw)
         val ca = cos(angle); val sa = sin(angle)
         val radius = if (slot.dryer) .23f else .205f
-        val scale = radius * .71f
-        val center = slot.point(0f, .53f - radius * .09f, .274f)
+        val scale = radius * .70f
+        val center = slot.point(0f, .53f - radius * .07f, .247f)
         transform.fill(0f)
         transform[0] = cy * ca * scale; transform[1] = sa * scale; transform[2] = -sy * ca * scale
         transform[4] = -cy * sa * scale; transform[5] = ca * scale; transform[6] = sy * sa * scale

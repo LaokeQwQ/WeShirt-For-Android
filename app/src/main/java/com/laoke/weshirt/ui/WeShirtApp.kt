@@ -3,22 +3,15 @@ package com.laoke.weshirt.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -35,7 +28,6 @@ import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
 import com.laoke.weshirt.platform.update.AppUpdateViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable internal fun WeShirtApp(
     vm: AppViewModel,
@@ -48,19 +40,23 @@ import kotlinx.coroutines.launch
     val state by vm.state.collectAsStateWithLifecycle()
     val availableVersion = appUpdates?.takeIf { it.enabled }?.state?.collectAsStateWithLifecycle()?.value
         ?.takeUnless { it.ignored }?.release?.versionCode
-    val latest by rememberUpdatedState(state)
     WeShirtTheme(state.appearance, state.palette) {
         val snackbar = remember { SnackbarHostState() }
         val lifecycle = LocalLifecycleOwner.current
         var buildingPicker by remember { mutableStateOf(false) }
-        var selected by remember { mutableStateOf<Machine?>(null) }
+        var selectedId by remember(state.endpoint, state.building, state.tab) { mutableStateOf<String?>(null) }
+        val selected = state.machines.firstOrNull { it.id == selectedId }
+        val pages = rememberSaveableStateHolder()
         var backgroundSettings by remember { mutableStateOf(false) }
         var display by remember(state.endpoint, state.profile?.id) { mutableStateOf(false) }
         var queueInbox by remember(state.endpoint, state.profile?.id) { mutableStateOf(false) }
         var updateDialog by rememberSaveable { mutableStateOf(false) }
         var offeredVersion by rememberSaveable { mutableStateOf<Long?>(null) }
         val seenQueueNotices = remember(state.endpoint, state.profile?.id) { mutableSetOf<String>() }
-        LaunchedEffect(state.endpoint, state.profile?.id, state.building) { selected = null }
+        LaunchedEffect(selectedId, selected?.id) { if (selected == null) selectedId = null }
+        BackHandler(enabled = selected != null || state.tab != 0) {
+            if (selected != null) selectedId = null else vm.tab(0)
+        }
         LaunchedEffect(lifecycle) { lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while(true) { vm.refresh().join(); delay(30_000) } } }
         LaunchedEffect(state.error, state.info) { (state.error ?: state.info)?.let { snackbar.showSnackbar(it, withDismissAction = true); vm.clearFeedback() } }
         LaunchedEffect(availableVersion, state.tab) {
@@ -84,7 +80,7 @@ import kotlinx.coroutines.launch
                 IconButton(onClick = { vm.refresh(forceMetadata = true) }, enabled = !state.loading) { Icon(Icons.Outlined.Refresh, "刷新") }
             })
         }, bottomBar = {
-            WeShirtNavigation(state, vm::tab)
+            WeShirtNavigation(state) { if (it != state.tab) vm.tab(it) }
 
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
@@ -94,9 +90,14 @@ import kotlinx.coroutines.launch
                         else -> true
                     }) SessionRestoringPanel(state, { vm.refresh() })
                 else if(state.building.isBlank() && state.tab == 0) EmptyPanel("住在哪一栋？", "选好后，下次打开直接进入。登录后会同步账号绑定的住宿楼。", Icons.Outlined.Apartment, "选择住宿楼") { buildingPicker = true }
-                else AnimatedContent(targetState = state.tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(100)) }, label = "page") { tab ->
-                    when(tab) {
-                        0 -> RoomScreen(state, onMachine = { selected = it }, onQuality = vm::message, allow3D = state.building.equals("guiyuan", ignoreCase = true))
+                else pages.SaveableStateProvider(state.tab) {
+                    when (state.tab) {
+                        0 -> RoomScreen(state, onMachine = { machine ->
+                            val current = vm.state.value
+                            if (current.tab == 0 && current.endpoint == state.endpoint && current.building == state.building &&
+                                current.machines.any { it.id == machine.id }) selectedId = machine.id
+                        }, onQuality = vm::message, allow3D = state.building.equals("guiyuan", ignoreCase = true),
+                            onViewChanged = { selectedId = null })
                         1 -> LaundryScreen(state, vm, onLogin)
                         2 -> key(state.endpoint, state.profile?.id) { ChannelScreen(state, vm, onLogin) }
                         4 -> Box(Modifier.fillMaxSize().consumeWindowInsets(padding)) { AssistantScreen(state, vm, onLogin) }
@@ -108,7 +109,7 @@ import kotlinx.coroutines.launch
         }
         // Machine data is public. Account restoration must not hold the room or
         // its read-only details behind the private-feature gate.
-        selected?.let { machine -> key(state.endpoint, state.profile?.id, state.building, machine.id) { MachineSheet(state.machines.find { it.id == machine.id } ?: machine, state, vm, { selected = null }, onLogin) } }
+        selected?.let { machine -> key(state.endpoint, state.profile?.id, state.building, machine.id) { MachineSheet(machine, state, vm, { selectedId = null }, onLogin) } }
         if (display) DisplayScreen(state) { display = false }
         if (updateDialog && appUpdates?.enabled == true) {
             AlertDialog(onDismissRequest = { updateDialog = false }, title = { Text("应用更新") },

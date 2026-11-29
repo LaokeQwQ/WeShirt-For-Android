@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -391,13 +392,13 @@ private data class AssistantConfirmation(val title: String, val message: String,
         }
         AnimatedVisibility(intro, modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(220)) + scaleIn(tween(260), initialScale = .86f), exit = fadeOut(tween(220))) {
-            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer,
-                tonalElevation = 3.dp, modifier = Modifier.testTag("assistant-intro")) {
-                Row(Modifier.padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Outlined.AutoAwesome, null)
-                    Text("洗衣助手", style = MaterialTheme.typography.titleMedium)
-                }
+            // This badge is decorative. A Material Surface would intercept taps on the screen beneath it.
+            val colors = MaterialTheme.colorScheme
+            Row(Modifier.testTag("assistant-intro").background(colors.primaryContainer, MaterialTheme.shapes.extraLarge)
+                .padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, null, tint = colors.onPrimaryContainer)
+                Text("洗衣助手", color = colors.onPrimaryContainer, style = MaterialTheme.typography.titleMedium)
             }
         }
         }
