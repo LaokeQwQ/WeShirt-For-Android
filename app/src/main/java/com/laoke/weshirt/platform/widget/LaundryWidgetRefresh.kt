@@ -20,6 +20,7 @@ import com.laoke.weshirt.data.BoardSnapshot
 import com.laoke.weshirt.data.Building
 import com.laoke.weshirt.data.LaundryTask
 import com.laoke.weshirt.data.Profile
+import com.laoke.weshirt.data.PublicBoardEndpoint
 import com.laoke.weshirt.data.SecureSession
 import com.laoke.weshirt.data.SessionStore
 import com.laoke.weshirt.data.epoch
@@ -79,6 +80,9 @@ internal suspend fun readVerifiedWidgetState(
     request: suspend (path: String, auth: Boolean) -> JSONObject,
     current: () -> Boolean,
     now: () -> Long = System::currentTimeMillis,
+    readBoard: suspend (building: String, site: JSONObject) -> BoardSnapshot = { building, _ ->
+        parseBoardSnapshot(request("/api/machines?dorm=$building", false), building)
+    },
 ): AppState {
     fun checkCurrent() { if (!current()) throw CancellationException("Widget account changed") }
     suspend fun read(path: String, auth: Boolean = true): JSONObject {
@@ -107,8 +111,11 @@ internal suspend fun readVerifiedWidgetState(
         val board = async {
             // The public board is optional. It may be stale or fail without
             // invalidating a successfully authenticated task for this account.
-            if (site.isFailure) BoardSnapshot(emptyList(), null)
-            else optionalRefresh { parseBoardSnapshot(read("/api/machines?dorm=$building", false), building) }
+            val directory = site.getOrNull() ?: return@async BoardSnapshot(emptyList(), null)
+            optionalRefresh {
+                checkCurrent()
+                readBoard(building, directory).also { checkCurrent() }
+            }
                 .getOrElse { BoardSnapshot(emptyList(), null) }
         }
         val tasks = async {
@@ -322,7 +329,11 @@ class LaundryWidgetRefreshWorker(context: Context, parameters: WorkerParameters)
             WidgetRefreshPolicy.activeTask(LaundryWidgetStore.read(applicationContext), System.currentTimeMillis()) == tracking)
         try {
             val state = withTimeout(45_000L) {
-                readVerifiedWidgetState(scope.userId, { path, auth -> api.call(path, auth = auth) }, ::current)
+                readVerifiedWidgetState(scope.userId, { path, auth -> api.call(path, auth = auth) }, ::current,
+                    readBoard = { building, site ->
+                        api.updatePublicBoardEndpoint(PublicBoardEndpoint.fromSite(site))
+                        api.readPublicBoard(building)
+                    })
             }
             val refreshedAt = System.currentTimeMillis()
             val snapshot = if (registeredTask != null) projectRegisteredWidgetTask(state, registeredTask, refreshedAt)
