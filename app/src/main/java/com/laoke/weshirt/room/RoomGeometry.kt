@@ -207,7 +207,7 @@ internal object RoomGeometry {
         paint.box(-1.325f, .69f, 4.02f, .025f, .42f, .29f, rgb(0x11171D))
         metal.box(-1.295f, .89f, 4.02f, .12f, .027f, .035f, rgb(0xB7BEC5))
         metal.box(-1.29f, .43f, 4.02f, .14f, .035f, .32f, rgb(0x9DA6B0))
-        val spareTap = MeshBuilder().apply { faucet(0f, 1.08f, 0f) }.build()
+        val spareTap = MeshBuilder().apply { spareFaucet(1.08f) }.build()
         metal.append(spareTap, RoomSlot("spare-tap", -2.015f, 3.15f, yaw = (Math.PI / 2).toFloat()))
         // Small corner sink and waste bin complete the same entrance facilities.
         paint.box(-1.77f, .73f, -1.43f, .45f, .09f, .48f, rgb(0xD8DCDD))
@@ -303,6 +303,7 @@ internal object RoomGeometry {
             // The Web room places dosing equipment and utility lines behind each
             // washer. Keep these static details batched in the same two materials.
             body.coveredSocket(.29f, 1.57f, -.57f)
+            detail.wallCable(.29f, 1.509f, -.525f)
             if (!slot.dryer) {
                 // Same black dosing box and blue/green detergent containers as
                 // the Web. Opaque tinted plastic avoids transparent overdraw.
@@ -315,8 +316,8 @@ internal object RoomGeometry {
                 }
                 body.box(.12f, 1.55f, -.454f, .018f, .018f, .008f, rgb(0x4ADE80))
                 detail.box(0f, bottleTop - .312f, -.53f, .33f, .018f, .20f, rgb(0x8B98A6))
-                detail.faucet(-.29f, 1.43f, -.575f)
-                detail.hoseToCabinet(-.29f, 1.39f, -.45f, rgb(0x386B85))
+                detail.washerValve(-.29f, 1.43f, -.575f)
+                detail.hoseToCabinet(-.29f, 1.354f, -.475f, rgb(0x386B85))
                 detail.hoseToCabinet(.115f, bottleTop - .30f, -.51f, rgb(0x7CA0A4))
             } else {
                 for (i in 0..4) detail.box(-.14f + i * .07f, height + .048f, -.13f, .025f, .012f, .20f, rgb(0x6D7A83))
@@ -475,14 +476,32 @@ internal class MeshBuilder {
 
     fun face(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: FloatArray) = quad(a, b, c, d, color)
 
-    fun faucet(x: Float, y: Float, wallZ: Float) {
+    fun spareFaucet(y: Float) {
         val chrome = RoomGeometry.rgb(0xB9C5CA)
-        cylinder(x, y, wallZ + .018f, .042f, .032f, chrome, segments = 12)
-        cylinder(x, y, wallZ + .077f, .017f, .105f, chrome, segments = 10)
-        ellipsoid(x, y, wallZ + .125f, .018f, .018f, .019f, chrome, turns = 8, bands = 4)
-        cylinder(x, y - .028f, wallZ + .125f, .016f, .047f, chrome, axisZ = false, segments = 10)
-        cylinder(x, y + .028f, wallZ + .042f, .013f, .042f, chrome, axisZ = false, segments = 8)
-        beveledBox(x, y + .054f, wallZ + .042f, .077f, .018f, .023f, .006f, RoomGeometry.rgb(0x5489A3))
+        val darkMetal = RoomGeometry.rgb(0x68777F)
+        cylinder(0f, y, .009f, .034f, .016f, chrome, segments = 16)
+        cylinder(0f, y, .041f, .018f, .053f, chrome, segments = 12)
+        cylinder(0f, y, .086f, .023f, .045f, chrome, segments = 12)
+        ellipsoid(0f, y - .008f, .119f, .019f, .019f, .025f, chrome, turns = 8, bands = 4)
+        cylinder(0f, y - .029f, .125f, .014f, .033f, chrome, axisZ = false, segments = 12)
+        cylinder(0f, y - .045f, .125f, .009f, .002f, darkMetal, axisZ = false, segments = 10)
+        cylinder(0f, y + .028f, .074f, .012f, .035f, chrome, axisZ = false, segments = 8)
+        cylinder(0f, y + .05f, .074f, .027f, .013f, darkMetal, axisZ = false, segments = 12)
+        cylinder(0f, y + .058f, .074f, .012f, .005f, RoomGeometry.rgb(0x4C8AB0), axisZ = false, segments = 10)
+    }
+
+    fun washerValve(x: Float, y: Float, wallZ: Float) {
+        val chrome = RoomGeometry.rgb(0xB8C3C7)
+        val nut = RoomGeometry.rgb(0x8F9A9C)
+        val outlet = wallZ + .10f
+        cylinder(x, y, wallZ + .01f, .036f, .019f, chrome, segments = 16)
+        cylinder(x, y, wallZ + .045f, .018f, .054f, nut, segments = 6)
+        cylinder(x, y, wallZ + .083f, .024f, .049f, chrome, segments = 12)
+        cylinder(x, y - .026f, outlet, .015f, .04f, chrome, axisZ = false, segments = 10)
+        cylinder(x, y - .055f, outlet, .021f, .024f, nut, axisZ = false, segments = 6)
+        cylinder(x, y - .070f, outlet, .017f, .012f, chrome, axisZ = false, segments = 10)
+        cylinder(x, y + .007f, wallZ + .114f, .011f, .017f, nut, segments = 8)
+        beveledBox(x + .026f, y + .007f, wallZ + .125f, .076f, .018f, .017f, .006f, RoomGeometry.rgb(0x337CA2))
     }
 
     fun hoseToCabinet(x: Float, top: Float, wallZ: Float, color: FloatArray) {
@@ -494,11 +513,24 @@ internal class MeshBuilder {
 
     fun coveredSocket(x: Float, y: Float, wallZ: Float) {
         val white = RoomGeometry.rgb(0xE4E9E8)
-        beveledBox(x, y, wallZ + .016f, .148f, .15f, .038f, .011f, white)
-        beveledBox(x, y, wallZ + .041f, .128f, .128f, .026f, .010f, RoomGeometry.rgb(0x7C9BA6))
-        beveledBox(x, y + .006f, wallZ + .058f, .107f, .103f, .012f, .008f, RoomGeometry.rgb(0xA2B7BD))
-        box(x, y + .069f, wallZ + .047f, .073f, .018f, .027f, white)
-        box(x, y - .055f, wallZ + .061f, .048f, .014f, .019f, white)
+        val rim = RoomGeometry.rgb(0xC4CCCD)
+        val cover = RoomGeometry.rgb(0xA2B2B9)
+        beveledBox(x, y, wallZ + .013f, .124f, .126f, .030f, .010f, white)
+        box(x, y + .057f, wallZ + .038f, .105f, .014f, .042f, rim)
+        for (side in listOf(-1f, 1f)) {
+            box(x + side * .052f, y, wallZ + .039f, .012f, .108f, .044f, rim)
+            box(x + side * .035f, y - .054f, wallZ + .038f, .035f, .017f, .042f, rim)
+            beveledBox(x + side * .029f, y + .065f, wallZ + .046f, .026f, .012f, .026f, .005f, white)
+        }
+        beveledBox(x, y + .007f, wallZ + .064f, .105f, .107f, .013f, .009f, cover)
+        beveledBox(x, y - .044f, wallZ + .071f, .031f, .014f, .014f, .004f, white)
+        box(x, y - .057f, wallZ + .045f, .020f, .012f, .022f, RoomGeometry.rgb(0x41484C))
+    }
+
+    fun wallCable(x: Float, top: Float, wallZ: Float) {
+        val black = RoomGeometry.rgb(0x343B40)
+        cylinder(x, (top + .96f) / 2, wallZ, .006f, top - .96f, black, axisZ = false, segments = 6)
+        cylinder(x, .96f, (wallZ - .31f) / 2, .006f, -.31f - wallZ, black, segments = 6)
     }
 
     fun box(x: Float, y: Float, z: Float, width: Float, height: Float, depth: Float, color: FloatArray) {
