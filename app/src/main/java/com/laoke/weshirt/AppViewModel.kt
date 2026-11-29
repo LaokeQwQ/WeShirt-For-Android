@@ -242,42 +242,58 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             platform.synchronizeWidget(_state.value)
         } }
     }
-    private suspend fun refreshPublicBoard(version: Int, building: String) {
-        try {
-            val origin = api.baseUrl
-            if (_state.value.machines.isEmpty()) {
+    private suspend fun refreshPublicBoard(version: Int, building: String) = coroutineScope {
+        val origin = api.baseUrl
+        fun currentRoom() = version == generation.get() && _state.value.building == building
+        val cachedRead = if (_state.value.machines.isEmpty()) {
+            launch {
                 val cached = withContext(Dispatchers.IO) { publicRooms.read(origin, building) }
-                if (version != generation.get() || _state.value.building != building) return
-                if (cached != null && _state.value.machines.isEmpty()) {
+                if (cached != null && currentRoom() && _state.value.machines.isEmpty()) {
                     _state.update { it.copy(machines = cached.machines, updatedAt = cached.updatedAt, boardWarning = cached.warning, boardFromCache = true) }
                 }
             }
-            val incoming = parseBoardSnapshot(api.call("/api/machines?dorm=${api.encoded(building)}", auth = false), building)
-            if (version != generation.get() || _state.value.building != building) return
+        } else null
+        val dorm = api.encoded(building)
+        val boardRead = async { optionalRefresh {
+            parseBoardSnapshot(api.call("/api/machines?dorm=$dorm", auth = false), building)
+        } }
+        val occupancyRead = async { optionalRefresh {
+            api.call("/api/occupancy?dorm=$dorm", auth = false).optJSONObject("occupancy")
+        } }
+        try {
+            val incoming = boardRead.await().getOrThrow()
+            if (!currentRoom()) return@coroutineScope
+            cachedRead?.cancel()
             val before = _state.value
             val board = preferLatestBoard(incoming, building, before.building, before.machines, before.updatedAt)
             _state.update { it.copy(machines = board.machines, updatedAt = board.updatedAt, boardWarning = board.warning, boardFromCache = false, error = null) }
             platform.synchronizeWidget(_state.value)
-            if (board.updatedAt != null || board.machines.isNotEmpty()) withContext(Dispatchers.IO) {
+            if (board.updatedAt != null || board.machines.isNotEmpty()) launch(Dispatchers.IO) {
                 publicRooms.save(origin, building, board)
             }
-            // Public care/status details are independent from session recovery too.
-            val occupancy = optionalRefresh { api.call("/api/occupancy?dorm=${api.encoded(building)}", auth = false).optJSONObject("occupancy") }
-            if (version == generation.get() && _state.value.building == building) {
+            val occupancy = occupancyRead.await()
+            if (currentRoom()) {
                 occupancy.getOrNull()?.let { rows -> _state.update { current -> current.copy(machines = current.machines.map { machine ->
                     val row = rows.optJSONObject(machine.id); val care = row?.optJSONObject("care")
                     machine.copy(note = care?.str("note") ?: machine.note, disinfectant = care?.optBoolean("useDisinfectant") ?: machine.disinfectant,
                         selfCleaned = care?.optBoolean("selfCleaned") ?: machine.selfCleaned, occupantId = row?.str("userId").orEmpty(),
                         suspectedUncollected = machine.suspectedUncollected || row?.optBoolean("suspectedUncollected") == true)
                 }) } }
-                occupancy.exceptionOrNull()?.let { problem -> _state.update { it.copy(boardWarning = "机器状态已更新，公开登记信息暂未更新。\n" + problem.message.orEmpty()) } }
+                occupancy.exceptionOrNull()?.let { problem -> _state.update {
+                    it.copy(boardWarning = listOfNotNull(it.boardWarning, "公开登记信息暂未更新。", problem.message).joinToString("\n"))
+                } }
             }
         } catch (cancel: CancellationException) { throw cancel }
         catch (problem: Exception) {
-            if (version == generation.get() && _state.value.building == building) _state.update { it.copy(
-                boardWarning = (if (it.machines.isNotEmpty()) "当前显示上次公开状态，更新暂未完成，请以现场为准。\n" else "机器状态暂未获取，可重试。\n") + problem.message.orEmpty()) }
+            cachedRead?.join()
+            if (currentRoom()) {
+                _state.update { it.copy(boardWarning = (if (it.machines.isNotEmpty())
+                    "当前显示上次公开状态，更新暂未完成，请以现场为准。\n" else "机器状态暂未获取，可重试。\n") + problem.message.orEmpty()) }
+                platform.synchronizeWidget(_state.value)
+            }
         } finally {
-            if (version == generation.get() && _state.value.building == building) platform.synchronizeWidget(_state.value)
+            cachedRead?.cancel()
+            occupancyRead.cancel()
         }
     }
     private suspend fun refreshAccount(version: Int) {

@@ -39,6 +39,7 @@ class LaundryWidgetStoreIntegrationTest {
     private val origin = "https://widget-store.invalid"
     private val models = ViewModelStore()
     private val boardRelease = CountDownLatch(1)
+    private val occupancyStarted = CountDownLatch(1)
     private val occupancyRelease = CountDownLatch(1)
     private var previous = emptyMap<String, Any?>()
     private var http: OkHttpClient? = null
@@ -128,6 +129,7 @@ class LaundryWidgetStoreIntegrationTest {
                     """{"freshness":{"serverNow":"${iso(now)}"},"board":{"dormBuilding":"test","updatedAt":"${iso(now)}","floors":[{"code":"1","machines":[{"id":"machine-1","name":"公开新名称","slot":"2","state":"occupied"}]}]}}"""
                 }
                 "/api/occupancy" -> {
+                    occupancyStarted.countDown()
                     check(occupancyRelease.await(20, TimeUnit.SECONDS)); status = 503
                     """{"error":{"code":"fixture_unavailable","message":"公开登记暂不可用","eventId":"evt_widget_fixture"}}"""
                 }
@@ -139,6 +141,7 @@ class LaundryWidgetStoreIntegrationTest {
         }.build().also { http = it }
         val vm = onMain { AppViewModel(app, client).also { models.put("widget", it) } }
         await("Account refresh must finish before the delayed room") { vm.state.value.tasksUpdatedAt != null && LaundryWidgetStore.read(app)?.taskId == "vm-task" }
+        assertTrue("Public occupancy must start while the room request is still pending", occupancyStarted.await(2, TimeUnit.SECONDS))
         assertEquals("任务旧名称", LaundryWidgetStore.read(app)?.taskMachineName)
         boardRelease.countDown()
         await("The public board must publish its latest machine name before occupancy completes") {
