@@ -259,7 +259,9 @@ class SessionRecoveryIntegrationTest {
 
         profileStatus = 200
         onMain { vm.refresh() }
-        compose.waitUntil(10_000) { vm.state.value.profile?.nick == "最新昵称" && !vm.state.value.loading }
+        // Public room loading and the display identity finish independently of
+        // the authenticated profile's encrypted cache write.
+        compose.waitUntil(10_000) { vm.state.value.authReady && vm.state.value.profile?.nick == "最新昵称" }
         assertNull(vm.state.value.authError)
         assertEquals("最新昵称", vm.api.cachedProfile()?.nick)
         // The current device is the sole test target; no DingTalk route or broad send.
