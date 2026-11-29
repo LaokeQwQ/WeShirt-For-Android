@@ -53,13 +53,26 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     private val announcementIntent = java.util.concurrent.atomic.AtomicLong(0)
     private data class CachedMetadata(val value: JSONObject, val generation: Int, val until: Long)
     private val metadata = mutableMapOf<String, CachedMetadata>()
+    private val publicBoardPreference = "publicBoardEndpoint"
     private suspend fun metadata(path: String, auth: Boolean = true, ttlMs: Long = 300_000): JSONObject {
         val version = generation.get()
         val now = android.os.SystemClock.elapsedRealtime()
         metadata[path]?.takeIf { it.generation == version && now < it.until }?.let { return it.value }
         val value = api.call(path, auth = auth)
-        if(version == generation.get()) metadata[path] = CachedMetadata(value, version, now + ttlMs)
+        if (version == generation.get()) {
+            metadata[path] = CachedMetadata(value, version, now + ttlMs)
+            if (path == "/api/site" && value.optJSONArray("buildings") != null) rememberPublicBoardEndpoint(value)
+        }
         return value
+    }
+    private fun rememberPublicBoardEndpoint(site: JSONObject) {
+        val endpoint = PublicBoardEndpoint.fromSite(site)
+        api.updatePublicBoardEndpoint(endpoint)
+        val editor = prefs.edit()
+        if (endpoint == null) editor.remove(publicBoardPreference)
+        else editor.putString(publicBoardPreference, JSONObject().put("origin", api.baseUrl)
+            .put("url", endpoint.url.toString()).put("observedAt", endpoint.observedAt).toString())
+        editor.apply()
     }
     private val telemetryBuffer = ArrayDeque<JSONObject>()
     private var telemetrySentAt = 0L
@@ -69,6 +82,11 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     init {
         if (!BuildConfig.DEBUG) prefs.edit().remove("endpoint").apply()
         api.baseUrl = _state.value.endpoint
+        val publicBoardEndpoint = prefs.getString(publicBoardPreference, null)?.let { stored ->
+            runCatching { JSONObject(stored) }.getOrNull()?.takeIf { it.str("origin") == api.baseUrl }
+                ?.let { PublicBoardEndpoint.parse(it.str("url"), it.optLong("observedAt")) }?.takeIf { it.isRecent() }
+        }
+        api.updatePublicBoardEndpoint(publicBoardEndpoint)
         val saved = session.read()
         if (saved != null && saved.str("origin") != api.baseUrl) session.compareAndSetCredentials(saved, null)
         val restoring = saved != null && saved.str("origin") == api.baseUrl
@@ -255,7 +273,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         } else null
         val dorm = api.encoded(building)
         val boardRead = async { optionalRefresh {
-            parseBoardSnapshot(api.call("/api/machines?dorm=$dorm", auth = false), building)
+            api.readPublicBoard(building)
         } }
         val occupancyRead = async { optionalRefresh {
             api.call("/api/occupancy?dorm=$dorm", auth = false).optJSONObject("occupancy")

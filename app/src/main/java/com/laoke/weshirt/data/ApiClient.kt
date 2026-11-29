@@ -11,7 +11,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
 import okhttp3.Cache
+import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -33,10 +35,11 @@ internal data class ApiSessionFence(val origin: String, val revision: Long)
 class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHttpClient? = null) {
     private val guard = Any()
     @Volatile private var generation = 0L
+    @Volatile private var publicBoardEndpoint: PublicBoardEndpoint? = null
     @Volatile var baseUrl: String = ""
         set(value) = synchronized(guard) {
             val normalized = if(value.isBlank()) "" else requireNotNull(validEndpoint(value)) { "Invalid HTTPS origin" }
-            if(field.isNotBlank() && field != normalized) { generation++; session.clear(); pendingKeys.clear(); clearMedia(); onSessionInvalidated?.invoke() }
+            if(field.isNotBlank() && field != normalized) { generation++; publicBoardEndpoint = null; session.clear(); pendingKeys.clear(); clearMedia(); onSessionInvalidated?.invoke() }
             field = normalized
         }
     var onSessionInvalidated: (() -> Unit)? = null
@@ -48,9 +51,41 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
     private val mediaDir = File(cacheDir, "private-media").apply { mkdirs() }
     private val http = client ?: OkHttpClient.Builder().cache(Cache(File(cacheDir, "public-http"), 12L * 1024 * 1024)).connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private val pickupHttp = http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+    private val publicBoardHttp by lazy {
+        http.newBuilder().cache(null).cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE)
+            .proxyAuthenticator(Authenticator.NONE).followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).callTimeout(1_300, TimeUnit.MILLISECONDS).build()
+    }
     fun validEndpoint(value: String): String? = value.trim().toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }?.toString()?.trimEnd('/')
     private fun snapshot(): Pair<String, Long> = synchronized(guard) { (validEndpoint(baseUrl) ?: throw ApiException(0, "endpoint_required", eventId(), "请先设置服务地址")) to generation }
     private fun current(origin: String, version: Long) { if(baseUrl != origin || generation != version) throw CancellationException("Service or account changed") }
+
+    internal fun updatePublicBoardEndpoint(endpoint: PublicBoardEndpoint?) = synchronized(guard) {
+        publicBoardEndpoint = endpoint
+    }
+
+    internal suspend fun readPublicBoard(building: String): BoardSnapshot {
+        val (origin, version) = snapshot()
+        val endpoint = publicBoardEndpoint?.takeIf { it.isRecent() }
+        if (endpoint != null && PUBLIC_DORM.matches(building)) {
+            current(origin, version)
+            val url = endpoint.url.newBuilder().addQueryParameter("route", "machines").addQueryParameter("dorm", building).build()
+            val trace = eventId()
+            val request = Request.Builder().url(url).header("Accept", "application/json")
+                .header("Cache-Control", "no-cache, no-store").header("X-Request-ID", trace).build()
+            val started = System.nanoTime()
+            val direct = optionalRefresh {
+                parseFreshPublicBoard(execute(request, trace, publicBoardHttp), building)
+            }.getOrNull()
+            current(origin, version)
+            if (direct != null && publicBoardEndpoint?.url == endpoint.url) {
+                onMetric?.invoke("/api/machines", (System.nanoTime() - started) / 1_000_000, 200)
+                return direct
+            }
+        }
+        return parseBoardSnapshot(call("/api/machines?dorm=${encoded(building)}", auth = false), building)
+    }
+
     suspend fun call(path: String, method: String = "GET", body: JSONObject? = null, auth: Boolean = true, key: String? = null): JSONObject {
         require(path.startsWith("/api/") && !path.contains(".."))
         val (origin, version) = snapshot()
@@ -433,6 +468,7 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
     private fun eventId() = "client_" + UUID.randomUUID().toString().replace("-", "")
     companion object {
         private val PICKUP_PATH = Regex("/api/tasks/[^/?#]+/take")
+        private val PUBLIC_DORM = Regex("[a-z][a-z0-9_-]{0,63}")
         private const val MAX_RESPONSE = 2L * 1024 * 1024
         private val refreshLocks = ConcurrentHashMap<String, Mutex>()
     }

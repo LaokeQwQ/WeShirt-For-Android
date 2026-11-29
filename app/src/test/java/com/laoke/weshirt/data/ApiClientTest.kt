@@ -7,6 +7,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.mockwebserver.Dispatcher
@@ -70,6 +73,53 @@ class ApiClientTest {
     private fun expired() = sessions.save(JSONObject().put("origin", api.baseUrl).put("accessToken", "old-access").put("refreshToken", "old-refresh").put("expiresAt", 0))
     private fun valid() = sessions.save(JSONObject().put("origin", api.baseUrl).put("accessToken", "valid-access").put("refreshToken", "valid-refresh").put("expiresAt", System.currentTimeMillis() + 600_000))
     private val refreshed = """{"accessToken":"new-access","refreshToken":"new-refresh","expiresIn":900,"refreshExpiresIn":2592000}"""
+
+    @Test fun freshCloudBoardUsesOnlyAnonymousDirectRequestAndFallsBackOnRedirectOrStaleData() = runBlocking {
+        val gateway = "example.ap-region.app.tcloudbase.com"
+        val boardClient = client.newBuilder().cookieJar(object : CookieJar {
+            override fun loadForRequest(url: HttpUrl): List<Cookie> = listOf(
+                Cookie.Builder().name("session").value("fixture-cookie").hostOnlyDomain(url.host).build(),
+            )
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
+        }).addInterceptor { chain ->
+            val request = chain.request()
+            val destination = if (request.url.host == gateway) request.newBuilder().url(
+                second.url(request.url.encodedPath).newBuilder().host("127.0.0.1").encodedQuery(request.url.encodedQuery).build(),
+            ).build() else request
+            chain.proceed(destination)
+        }.build()
+        val boardApi = ApiClient(sessions, temporary, boardClient).apply { baseUrl = origin(server) }
+        valid()
+        val endpoint = "https://$gateway/board-read"
+        boardApi.updatePublicBoardEndpoint(PublicBoardEndpoint.parse(endpoint, System.currentTimeMillis()))
+        fun response(id: String, stale: Boolean = false) = json("""{
+            "board":{"dormBuilding":"test","updatedAt":"2030-01-01T00:00:00Z","floors":[{"machines":[{"id":"$id","dormBuilding":"test"}]}]},
+            "freshness":{"serverNow":"2030-01-01T00:00:05Z","ageSeconds":5,"stale":$stale,"syncFailed":false}
+        }""")
+        server.enqueue(response("primary-one"))
+        server.enqueue(response("primary-two"))
+        server.enqueue(response("primary-three"))
+        second.enqueue(response("direct"))
+        second.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "$endpoint/redirected"))
+        second.enqueue(response("stale-direct", stale = true))
+
+        assertEquals("direct", boardApi.readPublicBoard("test").machines.single().id)
+        assertEquals(0, server.requestCount)
+        val direct = second.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/board-read?route=machines&dorm=test", direct.path)
+        assertEquals("GET", direct.method)
+        assertNull(direct.getHeader("Authorization"))
+        assertNull(direct.getHeader("Cookie"))
+
+        assertEquals("primary-one", boardApi.readPublicBoard("test").machines.single().id)
+        assertEquals(2, second.requestCount)
+        assertEquals("primary-two", boardApi.readPublicBoard("test").machines.single().id)
+        assertEquals(3, second.requestCount)
+
+        boardApi.updatePublicBoardEndpoint(null)
+        assertEquals("primary-three", boardApi.readPublicBoard("test").machines.single().id)
+        assertEquals(3, second.requestCount)
+    }
 
     @Test fun concurrentRequestsRefreshOnceAndUseTheSameRotatedAccessToken() = runBlocking {
         expired()
