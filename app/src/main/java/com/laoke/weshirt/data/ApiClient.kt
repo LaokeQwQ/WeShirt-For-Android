@@ -175,11 +175,12 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
                 }
             }
         }
-    /** A new user authorization supersedes every in-flight request of the old session. */
-    fun beginNativeLogin(origin: String = baseUrl) = synchronized(guard) {
+    /** Only an existing session must be invalidated. The public room can keep loading during guest login. */
+    internal fun beginNativeLogin(origin: String = baseUrl): ApiSessionFence = synchronized(guard) {
         val configured = validEndpoint(baseUrl) ?: throw ApiException(0, "endpoint_required", eventId(), "请先设置服务地址")
         if (origin != configured) throw ApiException(409, "login_origin_changed", eventId(), "服务地址已变更，请重新登录")
-        invalidate(configured, generation)
+        if (session.read() != null) invalidate(configured, generation)
+        ApiSessionFence(configured, generation)
     }
     fun saveSession(value: JSONObject, origin: String = baseUrl) = saveSession(value, origin, null)
 
@@ -192,7 +193,8 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
     }
     /** The profile lives inside the encrypted credentials, never in ordinary preferences. */
     fun cachedProfile(): Profile? = synchronized(guard) { cachedSessionProfile(session.read(), baseUrl)?.let(Profile::parse) }
-    fun cacheProfile(profile: JSONObject) = synchronized(guard) {
+    internal fun cacheProfile(profile: JSONObject, expected: ApiSessionFence? = null) = synchronized(guard) {
+        if (expected != null && expected != ApiSessionFence(baseUrl, generation)) return@synchronized
         val saved = session.read() ?: return@synchronized
         if (saved.str("origin") != baseUrl || profile.str("id").isBlank()) return@synchronized
         val bound = saved.optJSONObject("user")?.str("id").orEmpty()

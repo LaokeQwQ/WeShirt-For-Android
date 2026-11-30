@@ -327,6 +327,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         // A resume refresh can see the new credentials before the callback
         // resets guest state. Guest readiness is not permission verification.
         _state.update { it.copy(authReady = previouslyVerified, sessionRestoring = !previouslyVerified, authError = null) }
+        val profileFence = api.sessionFence()
         try {
             val (user, access) = coroutineScope {
                 val permissions = async { optionalRefresh {
@@ -353,8 +354,6 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 identity to permissions.await().getOrThrow()
             }
             if (version != generation.get()) return
-            withContext(Dispatchers.IO) { api.cacheProfile(user) }
-            if (version != generation.get()) return
             val profile = Profile.parse(user)
             val permissions = access.optJSONObject("permissions")
                 ?: throw ApiException(502, "permissions_missing", "client_${UUID.randomUUID()}", "账号权限暂未返回，请重试")
@@ -376,6 +375,8 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             val mayReadQueue = target.isNotBlank() && permissions.optJSONObject("queue")?.optBoolean("view", true) != false
             val taskReadRevision = taskRevision
             val results = coroutineScope {
+                // Publish verified account state before writing the offline profile.
+                launch(Dispatchers.IO) { runCatching { api.cacheProfile(user, profileFence) } }
                 val tasks = async { refreshTasks(version, taskReadRevision, mayReadTasks) }
                 val queue = async { optionalRefresh { if (mayReadQueue) api.call("/api/queue?dorm=${api.encoded(target)}") else JSONObject().put("queue", JSONArray()) } }
                 val laundry = async { optionalRefresh { metadata("/api/user/laundry-preferences").optJSONObject("preferences") ?: JSONObject() } }
