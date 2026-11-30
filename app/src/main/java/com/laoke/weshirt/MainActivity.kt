@@ -116,8 +116,6 @@ class MainActivity : ComponentActivity() {
                 vm.clearFeedback()
                 val origin = vm.api.baseUrl
                 // A restored old session is isolated before a cold challenge.
-                // Signed-out warm requests must finish before advancing the
-                // API generation, otherwise that advance cancels their result.
                 if (vm.session.read() != null) {
                     vm.loginPreparation.discard()
                     withContext(Dispatchers.IO) { vm.api.beginNativeLogin(origin) }
@@ -150,8 +148,7 @@ class MainActivity : ComponentActivity() {
             check(origin == vm.api.baseUrl) { DingTalkLoginBridge.failureMessage("LOGIN_ORIGIN_CHANGED", reply.eventId) }
             // Also isolate callbacks restored after process death or app upgrade.
             // Old refresh/401 responses must not cancel a valid one-time code.
-            vm.api.beginNativeLogin(origin)
-            val exchange = vm.api.sessionFence()
+            val exchange = withContext(Dispatchers.IO) { vm.api.beginNativeLogin(origin) }
             vm.clearFeedback()
             val j = try {
                 vm.api.call("/api/mobile/auth/exchange", "POST", JSONObject().put("challengeId", reply.challengeId).put("state", reply.state).put("codeVerifier", reply.codeVerifier).put("authCode", reply.authCode), auth = false)

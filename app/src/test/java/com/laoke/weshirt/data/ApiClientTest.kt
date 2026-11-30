@@ -439,13 +439,49 @@ class ApiClientTest {
                 assertTrue(entered.await(4, TimeUnit.SECONDS))
                 try { api.call("/api/tasks"); fail("A protected read requires local credentials") }
                 catch (e: ApiException) { assertEquals(401, e.status); assertTrue(e.eventId.startsWith("client_")) }
-                assertEquals("Only the deliberate login boundary invalidates the session", 1, invalidations.get())
+                assertEquals("A signed-out login must not enqueue a session-cleared refresh", 0, invalidations.get())
                 release.countDown()
                 api.saveSession(fresh.await())
                 assertEquals("new-access", sessions.read()?.str("accessToken"))
             } finally { release.countDown() }
         }
         assertEquals("The stale protected child must not issue an anonymous HTTP request", 1, server.requestCount)
+    }
+
+    @Test fun guestLoginPreparationAndCallbackLeaveTheInFlightPublicRoomRunning() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var invalidations = 0
+        api.onSessionInvalidated = { invalidations++ }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                assertEquals("/api/machines?dorm=test", request.path)
+                entered.countDown()
+                assertTrue(release.await(4, TimeUnit.SECONDS))
+                return json("""{"board":{"dormBuilding":"test","floors":[]}}""")
+            }
+        }
+        val room = async(Dispatchers.Default) { api.readPublicBoard("test") }
+        try {
+            assertTrue(entered.await(4, TimeUnit.SECONDS))
+            val beforeLogin = api.sessionFence()
+            assertEquals(beforeLogin, api.beginNativeLogin())
+            assertEquals(beforeLogin, api.beginNativeLogin())
+            assertEquals(0, invalidations)
+        } finally { release.countDown() }
+        assertTrue(room.await().machines.isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun backgroundProfileWriteCannotReplaceTheSameAccountAfterAnotherLogin() {
+        val user = JSONObject().put("id", "profile-user").put("nick", "当前登录昵称")
+        val response = JSONObject(refreshed).put("user", user)
+        api.saveSession(response)
+        val replacedSession = api.sessionFence()
+        api.beginNativeLogin()
+        api.saveSession(response)
+        api.cacheProfile(JSONObject().put("id", "profile-user").put("nick", "旧缓存"), replacedSession)
+        assertEquals("当前登录昵称", api.cachedProfile()?.nick)
     }
 
     @Test fun transientProfileFailureKeepsEncryptedIdentityAndValidCredentials() = runBlocking {
