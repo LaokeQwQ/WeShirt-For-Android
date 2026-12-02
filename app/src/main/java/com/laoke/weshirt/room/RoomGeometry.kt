@@ -337,8 +337,12 @@ internal object RoomGeometry {
     }
 
     /** Three overlapping pieces with shaped sleeves, fabric folds and stitched hems. */
+    private val garmentPile by lazy(::buildGarments)
+
     @Suppress("UNUSED_PARAMETER")
-    fun garments(slotIndex: Int): MeshData {
+    fun garments(slotIndex: Int): MeshData = garmentPile
+
+    private fun buildGarments(): MeshData {
         val shirt = listOf(-.24f to .53f, -.45f to .48f, -.58f to .39f, -.75f to .16f, -.77f to .09f,
             -.58f to -.035f, -.53f to -.025f, -.38f to .12f, -.36f to -.19f, -.41f to -.46f, -.38f to -.51f,
             -.13f to -.535f, .14f to -.50f, .38f to -.52f, .42f to -.47f, .38f to -.19f, .39f to .16f,
@@ -348,6 +352,15 @@ internal object RoomGeometry {
             -.35f to -.53f, -.13f to -.55f, -.09f to -.49f, -.05f to -.21f, .0f to .048f, .055f to -.20f,
             .13f to -.51f, .19f to -.54f, .40f to -.50f, .43f to -.46f, .40f to -.14f, .39f to .23f, .38f to .51f)
         val pile = MeshBuilder()
+        fun easedOutline(points: List<Pair<Float, Float>>) = points.flatMapIndexed { index, corner ->
+            val before = points[(index + points.lastIndex) % points.size]
+            val after = points[(index + 1) % points.size]
+            val entry = mix(corner, before, .19f)
+            val exit = mix(corner, after, .19f)
+            listOf(entry, mix(mix(entry, corner, .5f), mix(corner, exit, .5f), .5f), exit)
+        }
+        val shirtCut = easedOutline(shirt)
+        val trouserCut = easedOutline(trousers)
         fun piece(outline: List<Pair<Float, Float>>, color: Int, x: Float, y: Float, z: Float,
                   sx: Float, sy: Float, sz: Float, angle: Float) {
             val flat = MeshBuilder().apply { polygon(outline, 0f, rgb(color)) }.build()
@@ -380,7 +393,7 @@ internal object RoomGeometry {
                 fold(a, ab, ca); fold(ab, b, bc); fold(ca, bc, c); fold(ab, bc, ca)
             }
             val stitch = floatArrayOf(tint[0] * .76f, tint[1] * .76f, tint[2] * .76f, 1f)
-            val seams = if (outline === shirt) listOf(
+            val seams = if (outline === shirtCut) listOf(
                 listOf(-.215f to .468f, -.16f to .389f, -.08f to .355f, .0f to .344f, .08f to .355f, .16f to .389f, .215f to .468f),
                 listOf(-.36f to -.47f, -.12f to -.491f, .15f to -.46f, .37f to -.477f),
                 listOf(-.72f to .119f, -.60f to .037f, -.56f to .029f),
@@ -392,11 +405,14 @@ internal object RoomGeometry {
                 pile.face(point(a, .011f), point(b, .011f), point(bp, .011f), point(ap, .011f), stitch)
             }
         }
-        piece(trousers, 0x537BA6, -.31f, -.31f, -.035f, .7f, .85f, .65f, -.35f)
-        piece(shirt, 0xC68A7E, .4f, -.1f, -.018f, .6f, .7f, .7f, .45f)
-        piece(shirt, 0xF0EEE4, 0f, .12f, .045f, 1.05f, 1.05f, .75f, -.12f)
+        piece(trouserCut, 0x537BA6, -.31f, -.31f, -.035f, .7f, .85f, .65f, -.35f)
+        piece(shirtCut, 0xC68A7E, .4f, -.1f, -.018f, .6f, .7f, .7f, .45f)
+        piece(shirtCut, 0xF0EEE4, 0f, .12f, .045f, 1.05f, 1.05f, .75f, -.12f)
         return pile.build()
     }
+
+    private fun mix(a: Pair<Float, Float>, b: Pair<Float, Float>, t: Float) =
+        (a.first * (1f - t) + b.first * t) to (a.second * (1f - t) + b.second * t)
 
     /** Vertices relative to the hinge; opening changes only a native transform. */
     fun door(slot: RoomSlot): MeshData = MeshBuilder().apply {
