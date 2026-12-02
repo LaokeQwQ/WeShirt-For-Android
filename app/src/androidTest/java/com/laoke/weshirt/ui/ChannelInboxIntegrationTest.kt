@@ -332,9 +332,11 @@ class ChannelInboxIntegrationTest {
         val credential = hasTestTag("settings-section:assistant-mcp")
         settings.performScrollToNode(credential)
         compose.onNode(credential).performClick()
-        compose.waitUntil(10_000) { requests.any { it.requestUrl!!.encodedPath == "/api/assistant/mcp-token" && it.method == "GET" } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("生成令牌").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(requests.any { it.requestUrl!!.encodedPath == "/api/assistant/mcp-token" && it.method == "GET" })
         settings.performScrollToNode(hasText("生成令牌"))
         compose.onNodeWithText("生成令牌").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("assistant-mcp-new-token").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("assistant-mcp-new-token").assertIsDisplayed()
         compose.onNodeWithText("已保存，关闭").performClick()
         compose.onNodeWithTag("assistant-mcp-new-token").assertDoesNotExist()
