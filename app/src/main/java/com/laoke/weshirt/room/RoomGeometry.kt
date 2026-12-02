@@ -263,7 +263,7 @@ internal object RoomGeometry {
             // behind the old ring made open machines look like a flat appliance icon.
             body.beveledBox(0f, height / 2 + .025f, 0f, .68f, height - .05f, .65f, .018f, enamel, front = false)
             body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(0xF5F6F3))
-            body.panelWithHole(-.333f, .333f, .057f, height - .007f, 0f, .53f, radius + .026f, .325f, enamel)
+            body.panelWithHole(-.336f, .336f, .052f, height - .006f, 0f, .53f, radius + .019f, .325f, enamel)
             body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, rgb(0xE1E5E4))
             body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(if (slot.dryer) 0xBFC8CB else 0xE5E9E8))
 
@@ -280,7 +280,8 @@ internal object RoomGeometry {
 
             val drum = MeshBuilder(textured = true).apply { drumInterior(radius) }.build()
             drums.append(drum, slot)
-            body.annulus(0f, .53f, .319f, radius - .008f, radius + .025f, rgb(0x28343B), segments = 48)
+            body.tube(0f, .53f, .313f, radius - .007f, .035f, rgb(0x28343B), segments = 48)
+            body.annulus(0f, .53f, .329f, radius - .010f, radius + .024f, rgb(0x28343B), segments = 48)
             paddles.annulus(0f, .53f, .334f, radius + .004f, radius + .019f, rgb(0x9AA7AD), segments = 48)
             val wall = radius - .006f
             for (blade in 0..2) {
@@ -406,10 +407,9 @@ internal object RoomGeometry {
             RoomMachineState.FAULT -> 0xEF4444
             RoomMachineState.UNKNOWN -> 0x6B7280
         }
-        val height = if (slot.dryer) 1.02f else .95f
+        val radius = if (slot.dryer) .23f else .205f
         val local = MeshBuilder().apply {
-            box(.123f, height - .101f, .369f, .133f, .019f, .006f, rgb(color))
-            cylinder(.267f, height - .101f, .374f, .010f, .006f, rgb(color), segments = 10)
+            annulus(0f, .53f, .338f, radius + .014f, radius + .023f, rgb(color), segments = 48)
             if (state == RoomMachineState.FAULT) for (angle in listOf(-.7854f, .7854f)) {
                 polygon(listOf(-.14f to -.015f, .14f to -.015f, .14f to .015f, -.14f to .015f)
                     .map { (x, y) -> (x * cos(angle) - y * sin(angle)) to (.53f + x * sin(angle) + y * cos(angle)) }, .402f, rgb(color))

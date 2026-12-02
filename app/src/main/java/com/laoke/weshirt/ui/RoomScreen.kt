@@ -169,7 +169,7 @@ import kotlinx.coroutines.delay
     }
     facility?.let { selected ->
         val rules = when (selected) {
-            RoomFacility.BOILER -> listOf("刷卡后接水，接满即关", "暖瓶放进接水区，不要手持对嘴", "开水很烫，接水时站在侧面", "接完把接水盘的水沥干")
+            RoomFacility.BOILER -> listOf("先把水杯放稳，再刷卡接水。", "水温很高，接水时小心蒸汽和飞溅。", "接好后记得关水，给下一位留个方便。")
             RoomFacility.WASHER_NOTICE -> listOf("先在这台机器上登记，再按启动", "洗完及时取衣，疑似未取状态需要现场确认", "故障先看现场，再在机器上留言", "地面有水先拖干，再开始下一筒")
             RoomFacility.DRYER_NOTICE -> listOf("衣物先脱水，再放进烘干机", "到时及时取出，避免回潮", "滤网有毛絮就清掉", "烘干中途开门，先等滚筒停稳")
         }
@@ -299,7 +299,7 @@ internal fun RoomMachineShortcuts(machines: List<RoomMachine>, selectedId: Strin
     val currentClose by rememberUpdatedState(close)
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = 560.dp) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(), sheetMaxWidth = 560.dp) {
         MachineSheetFrame(machine, machine.id in state.favorites, state.authReady && !state.busy && !session.busy, close,
             favoriteClick = { if(state.profile == null) login() else favoriteConfirmation = frozen },
             register = { if(state.profile == null) login() else { registrationError = null; registration = machine } }) {
@@ -343,7 +343,7 @@ internal fun RoomMachineShortcuts(machines: List<RoomMachine>, selectedId: Strin
 /** Header and primary action stay reachable while the details scroll, including short landscape windows. */
 @Composable
 internal fun MachineSheetFrame(machine: Machine, favorite: Boolean, enabled: Boolean, close: () -> Unit, favoriteClick: () -> Unit = {}, register: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).imePadding().testTag("machine-sheet")) {
+    Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().testTag("machine-sheet")) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(machine.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)

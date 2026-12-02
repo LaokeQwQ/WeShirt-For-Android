@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -79,13 +80,14 @@ import kotlinx.coroutines.delay
             TopAppBar(title = { Column { Text(if(state.tab == 0) "WeShirt" else when (state.tab) { 1 -> "我的洗衣"; 2 -> "频道"; 4 -> "AI 助手"; else -> "我的" }, style = MaterialTheme.typography.titleLarge); if(state.tab == 0) Text("把等衣的时间，留给生活", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = {
                 if(state.tab == 0) FilledTonalButton(onClick = { buildingPicker = true }, enabled = state.authReady, contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp)); Text(state.buildings.find { it.code == state.building }?.name ?: "选择楼栋") }
                 if (state.tab == 0) IconButton(onClick = { display = true }, enabled = state.building.isNotBlank()) { Icon(Icons.Outlined.Fullscreen, "大屏看板") }
-                IconButton(onClick = { vm.refresh(forceMetadata = true) }, enabled = !state.loading) { Icon(Icons.Outlined.Refresh, "刷新") }
             })
         }, bottomBar = {
             WeShirtNavigation(state) { if (it != state.tab) vm.tab(it) }
 
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(forceMetadata = true) },
+                modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxSize()) {
                 if (!state.authReady && when (state.tab) {
                         0 -> state.building.isBlank()
                         1 -> state.profile == null || state.savedLaundrySyncedAt == null
@@ -107,6 +109,7 @@ import kotlinx.coroutines.delay
                             { buildingPicker = true }, { backgroundSettings = true }, appUpdates, onInstallUpdate)
                     }
                 }
+            }
             }
         }
         // Machine data is public. Account restoration must not hold the room or
