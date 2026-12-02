@@ -45,6 +45,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     private var refreshJob: Job? = null
     private var refreshGeneration = -1
     private var refreshPending = false
+    private var publicBoardRevision = 0L
     private val mutationMutex = Mutex()
     private val laundryCacheMutex = Mutex()
     private val laundryCacheRevision = java.util.concurrent.atomic.AtomicLong()
@@ -261,8 +262,10 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         } }
     }
     private suspend fun refreshPublicBoard(version: Int, building: String) = coroutineScope {
+        if (version != generation.get() || _state.value.building != building) return@coroutineScope
+        val revision = ++publicBoardRevision
         val origin = api.baseUrl
-        fun currentRoom() = version == generation.get() && _state.value.building == building
+        fun currentRoom() = revision == publicBoardRevision && version == generation.get() && _state.value.building == building
         val cachedRead = if (_state.value.machines.isEmpty()) {
             launch {
                 val cached = withContext(Dispatchers.IO) { publicRooms.read(origin, building) }
@@ -292,10 +295,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             val occupancy = occupancyRead.await()
             if (currentRoom()) {
                 occupancy.getOrNull()?.let { rows -> _state.update { current -> current.copy(machines = current.machines.map { machine ->
-                    val row = rows.optJSONObject(machine.id); val care = row?.optJSONObject("care")
-                    machine.copy(note = care?.str("note") ?: machine.note, disinfectant = care?.optBoolean("useDisinfectant") ?: machine.disinfectant,
-                        selfCleaned = care?.optBoolean("selfCleaned") ?: machine.selfCleaned, occupantId = row?.str("userId").orEmpty(),
-                        suspectedUncollected = machine.suspectedUncollected || row?.optBoolean("suspectedUncollected") == true)
+                    machine.withPublicOccupancy(rows.optJSONObject(machine.id))
                 }) } }
                 occupancy.exceptionOrNull()?.let { problem -> _state.update {
                     it.copy(boardWarning = listOfNotNull(it.boardWarning, "公开登记信息暂未更新。", problem.message).joinToString("\n"))
@@ -688,9 +688,14 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 }
                 // The write acknowledges completion before the public board or task list can catch up.
                 taskRevision++
+                publicBoardRevision++
+                val released = response.optBoolean("occupancyReleased")
                 _state.update { state -> state.copy(tasks = state.tasks.map {
                     if (it.id == taskId) it.copy(done = true, takeState = "taken") else it
-                }, tasksUpdatedAt = System.currentTimeMillis(), tasksRefreshFailed = false) }
+                }, machines = if (released) state.machines.map { machine ->
+                    if (machine.id == task.machineId && (machine.occupantId.isBlank() || machine.occupantId == owner)) machine.withPublicOccupancy(null)
+                    else machine
+                } else state.machines, tasksUpdatedAt = System.currentTimeMillis(), tasksRefreshFailed = false) }
                 persistCurrentLaundry()
             }
             message("已确认取衣")
@@ -700,6 +705,9 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                     platform.synchronize(_state.value, confirmedRemoval = true)
                     refreshTasks(version, taskRevision, mayReadTasks = true)
                 }
+            }
+            viewModelScope.launch {
+                if (currentAccount()) _state.value.building.takeIf(String::isNotBlank)?.let { refreshPublicBoard(version, it) }
             }
         } catch (cancel: CancellationException) { throw cancel }
         catch (problem: Exception) {

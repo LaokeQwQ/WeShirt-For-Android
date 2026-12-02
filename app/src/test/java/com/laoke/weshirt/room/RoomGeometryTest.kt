@@ -171,9 +171,23 @@ class RoomGeometryTest {
             }
         }
     }
-    @Test fun faultGeometryAddsTheCrossWithoutChangingTheIdleMachineBody() {
-        val slot = RoomLayout.slots.first()
-        assertTrue(RoomGeometry.status(slot, RoomMachineState.FAULT).vertexCount > RoomGeometry.status(slot, RoomMachineState.IDLE).vertexCount)
+    @Test fun statusChangesOnlyTheColorOfThePortholeRing() {
+        for (dryer in listOf(false, true)) {
+            val slot = RoomSlot("machine", 0f, 0f, dryer = dryer)
+            val radius = if (dryer) .23 else .205
+            val idle = RoomGeometry.status(slot, RoomMachineState.IDLE)
+            for (state in RoomMachineState.entries) {
+                val ring = RoomGeometry.status(slot, state)
+                assertTrue(ring.positions.contentEquals(idle.positions))
+                assertTrue(ring.indices.contentEquals(idle.indices))
+                for ((x, y, z) in ring.positions.toList().chunked(3)) {
+                    assertTrue(kotlin.math.hypot(x - radius * .95, y.toDouble()) in (radius + .007)..(radius + .023))
+                    assertEquals(.028, z.toDouble(), .0001)
+                }
+            }
+            val ray = Ray(Vec3(radius * .95, radius + .015, 1.0), Vec3(0.0, 0.0, -1.0))
+            assertTrue(firstSurface(listOf(idle), ray, cullBackFaces = true) < firstSurface(listOf(RoomGeometry.door(slot)), ray))
+        }
     }
 
     @Test fun anOpenDoorRevealsARecessedDrumInsteadOfTheSolidCabinetFront() {
@@ -194,6 +208,18 @@ class RoomGeometryTest {
             for (x in listOf(-.33, .33)) for (y in listOf(.12, .53, .76)) {
                 val distance = firstSurface(listOf(enamel), Ray(Vec3(x, y, 1.2), Vec3(0.0, 0.0, -1.0)))
                 assertEquals("Front edge must be closed at x=$x, y=$y", .875, distance, .004)
+            }
+        }
+    }
+
+    @Test fun bothCabinetSidePanelsAreVisibleWithBackFaceCulling() {
+        for (dryer in listOf(false, true)) {
+            val slot = RoomSlot("machine", 0f, 0f, dryer = dryer)
+            val cabinet = RoomGeometry.machineBodies(listOf(slot)).getValue(RoomMaterial.ENAMEL)
+            for (side in listOf(-1.0, 1.0)) for (depth in listOf(-.28, 0.0, .30)) {
+                val ray = Ray(Vec3(side, .50, depth), Vec3(-side, 0.0, 0.0))
+                assertEquals("Side $side must face outward at depth $depth", .66,
+                    firstSurface(listOf(cabinet), ray, cullBackFaces = true), .002)
             }
         }
     }
@@ -268,7 +294,7 @@ class RoomGeometryTest {
         assertTrue(glass.positions.asSequence().filterIndexed { index, _ -> index % 3 == 2 }.all { it in -.017f.. .031f })
     }
 
-    private fun firstSurface(meshes: Collection<MeshData>, ray: Ray): Double {
+    private fun firstSurface(meshes: Collection<MeshData>, ray: Ray, cullBackFaces: Boolean = false): Double {
         return meshes.flatMap { mesh ->
             fun vertex(index: Int) = Vec3(mesh.positions[index * 3].toDouble(), mesh.positions[index * 3 + 1].toDouble(), mesh.positions[index * 3 + 2].toDouble())
             mesh.indices.toList().chunked(3).mapNotNull { (ai, bi, ci) ->
@@ -276,7 +302,7 @@ class RoomGeometryTest {
                 val e1 = b - a; val e2 = c - a
                 val p = ray.direction.cross(e2)
                 val determinant = e1.dot(p)
-                if (abs(determinant) < 1e-9) return@mapNotNull null
+                if (abs(determinant) < 1e-9 || cullBackFaces && determinant < 0) return@mapNotNull null
                 val t = ray.origin - a
                 val u = t.dot(p) / determinant
                 val q = t.cross(e1)
@@ -287,13 +313,14 @@ class RoomGeometryTest {
         }.minOrNull() ?: error("The ray missed the complete appliance")
     }
 
-    @Test fun reviewUsesTheWebOrangeIndicatorInsteadOfUnknownGrayOrFaultCross() {
+    @Test fun reviewUsesTheWebOrangeIndicatorAndFaultUsesRed() {
         val slot = RoomLayout.slots.first()
         val review = RoomGeometry.status(slot, RoomMachineState.REVIEW)
         val orange = RoomGeometry.rgb(0xF97316).toList()
         assertTrue(review.colors.toList().chunked(4).all { it == orange })
         assertEquals(RoomGeometry.status(slot, RoomMachineState.UNKNOWN).vertexCount, review.vertexCount)
-        assertTrue(review.vertexCount < RoomGeometry.status(slot, RoomMachineState.FAULT).vertexCount)
+        val red = RoomGeometry.rgb(0xEF4444).toList()
+        assertTrue(RoomGeometry.status(slot, RoomMachineState.FAULT).colors.toList().chunked(4).all { it == red })
     }
 
     @Test fun garmentTriangulationPreservesConcaveLegGap() {

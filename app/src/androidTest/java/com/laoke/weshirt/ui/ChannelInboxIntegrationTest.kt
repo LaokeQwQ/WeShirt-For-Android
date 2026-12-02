@@ -293,7 +293,8 @@ class ChannelInboxIntegrationTest {
         compose.onNodeWithTag("assistant-page").assertIsDisplayed()
         compose.onNodeWithTag("navigation:4").assertIsSelected()
         compose.waitUntil(10_000) { vm.state.value.assistant.panels["status"]?.data != null }
-        compose.onNodeWithTag("assistant-status-card").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-status-card").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-chat-input").assertIsDisplayed()
         compose.onNodeWithTag("assistant-open-history").assertIsDisplayed()
         assertFalse(requests.any { it.requestUrl!!.encodedPath == "/api/assistant/history" })
         assertFalse(requests.any { it.requestUrl!!.encodedPath in setOf("/api/assistant/memory", "/api/assistant/mcp-token", "/api/assistant/skills", "/api/assistant/preferences") })

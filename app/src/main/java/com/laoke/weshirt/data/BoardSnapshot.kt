@@ -12,6 +12,13 @@ fun preferLatestBoard(incoming: BoardSnapshot, building: String, previousBuildin
         incoming.copy(machines = machines, updatedAt = updatedAt, warning = incoming.warning ?: "暂时收到较旧快照，已保留本楼较新的状态；稍后自动刷新。")
     else incoming
 
+internal fun Machine.withPublicOccupancy(row: JSONObject?): Machine {
+    val care = row?.optJSONObject("care")
+    return copy(note = care?.str("note").orEmpty(), disinfectant = care?.optBoolean("useDisinfectant") == true,
+        selfCleaned = care?.optBoolean("selfCleaned") == true, occupantId = row?.str("userId").orEmpty(),
+        suspectedUncollected = state == "idle" && row?.optBoolean("suspectedUncollected") == true)
+}
+
 fun parseBoardSnapshot(response: JSONObject, building: String): BoardSnapshot {
     val board = response.optJSONObject("board")
     if (board == null || board.str("dormBuilding") != building || board.optJSONArray("floors") == null) throw ApiException(502, "invalid_board", "client_${UUID.randomUUID()}", "楼栋数据不匹配，请重试")

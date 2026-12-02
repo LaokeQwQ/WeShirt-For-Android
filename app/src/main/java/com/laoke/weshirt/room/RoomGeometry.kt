@@ -257,17 +257,17 @@ internal object RoomGeometry {
             val paddles = MeshBuilder()
             val height = if (slot.dryer) 1.02f else .95f
             val radius = if (slot.dryer) .23f else .205f
-            val enamel = rgb(if (slot.dryer) 0x3B4757 else 0x27313F)
+            val enamel = rgb(if (slot.dryer) 0xE1E4E3 else 0xF0F2F0)
             // The cabinet stays open behind the porthole, all the way to the drum.
             body.beveledBox(0f, height / 2 + .025f, 0f, .68f, height - .05f, .65f, .018f, enamel, front = false)
-            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(if (slot.dryer) 0x475464 else 0x35404F))
+            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(0xF5F6F3))
             body.panelWithHole(-.336f, .336f, .052f, height - .006f, 0f, .53f, radius + .019f, .325f, enamel)
-            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, enamel)
-            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(0x141B25))
+            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, rgb(0xE1E5E4))
+            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(if (slot.dryer) 0xBFC8CB else 0xE5E9E8))
 
             // Recognisable controls: detergent drawer, rotary program dial,
             // recessed display and a separate start button. No invented countdown.
-            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0x42505C))
+            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0xC9D0D1))
             body.box(-.218f, height - .105f, .369f, .123f, .004f, .006f, rgb(0x74838B))
             detail.cylinder(-.045f, height - .102f, .364f, .044f, .031f, rgb(0xAEBAC1), segments = 24)
             body.cylinder(-.045f, height - .102f, .383f, .034f, .007f, rgb(0xE4E8E7), segments = 24)
@@ -406,14 +406,9 @@ internal object RoomGeometry {
             RoomMachineState.UNKNOWN -> 0x6B7280
         }
         val radius = if (slot.dryer) .23f else .205f
-        val local = MeshBuilder().apply {
-            annulus(0f, .53f, .338f, radius + .014f, radius + .023f, rgb(color), segments = 48)
-            if (state == RoomMachineState.FAULT) for (angle in listOf(-.7854f, .7854f)) {
-                polygon(listOf(-.14f to -.015f, .14f to -.015f, .14f to .015f, -.14f to .015f)
-                    .map { (x, y) -> (x * cos(angle) - y * sin(angle)) to (.53f + x * sin(angle) + y * cos(angle)) }, .402f, rgb(color))
-            }
+        return MeshBuilder().apply {
+            annulus(radius * .95f, 0f, .028f, radius + .008f, radius + .022f, rgb(color), segments = 48)
         }.build()
-        return MeshBuilder().apply { append(local, slot) }.build()
     }
 
     /** Three overlapping pieces with shaped sleeves, fabric folds and stitched hems. */
@@ -694,8 +689,9 @@ internal class MeshBuilder(textured: Boolean = false) {
         fun point(p: Pair<Double, Double>, at: Double) = Vec3(p.first, p.second, at)
         for (index in outer.indices) {
             val next = (index + 1) % outer.size
-            quad(point(outer[index], back), point(outer[index], shoulder), point(outer[next], shoulder), point(outer[next], back), color)
-            quad(point(outer[index], shoulder), point(inner[index], nose), point(inner[next], nose), point(outer[next], shoulder), color)
+            // Counterclockwise outline viewed from the front. Keep side and bevel normals outward.
+            quad(point(outer[index], back), point(outer[next], back), point(outer[next], shoulder), point(outer[index], shoulder), color)
+            quad(point(outer[index], shoulder), point(outer[next], shoulder), point(inner[next], nose), point(inner[index], nose), color)
             triangle(Vec3(x.toDouble(), y.toDouble(), back), point(outer[next], back), point(outer[index], back), color)
             if (front) triangle(Vec3(x.toDouble(), y.toDouble(), nose), point(inner[index], nose), point(inner[next], nose), color)
         }

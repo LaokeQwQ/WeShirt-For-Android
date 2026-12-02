@@ -50,7 +50,7 @@ class AssistantStreamingUiTest {
     private val streamPosts = AtomicInteger()
     private val historyGets = AtomicInteger()
     private val completed = AtomicBoolean()
-    private val rejectBeforeOutput = AtomicBoolean()
+    private val rejectionStatus = AtomicInteger()
     private lateinit var vm: AppViewModel
     private lateinit var client: OkHttpClient
     private var previous = emptyMap<String, Any?>()
@@ -63,11 +63,14 @@ class AssistantStreamingUiTest {
         client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
-            if (path == "/api/assistant/chat/stream" && rejectBeforeOutput.get()) {
+            val rejected = rejectionStatus.get()
+            if (path == "/api/assistant/chat/stream" && rejected != 0) {
                 streamPosts.incrementAndGet()
-                val error = """{"error":{"code":"tool_limit","message":"AI 查询次数已达上限，请缩短问题后重试","eventId":"fixture-422"}}"""
+                val error = if (rejected == 429)
+                    """{"error":{"code":"rate_limit","message":"本分钟模型请求已达上限，请稍后重试","eventId":"fixture-429"}}"""
+                else """{"error":{"code":"tool_limit","message":"AI 查询次数已达上限，请缩短问题后重试","eventId":"fixture-422"}}"""
                 return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                    .code(422).message("Unprocessable Entity")
+                    .code(rejected).message(if (rejected == 429) "Too Many Requests" else "Unprocessable Entity")
                     .body(error.toResponseBody("application/json".toMediaType())).build()
             }
             val body: ResponseBody = if (path == "/api/assistant/chat/stream") {
@@ -133,6 +136,7 @@ class AssistantStreamingUiTest {
     }
 
     @Test fun firstNativeTextAppearsBeforeCompletionAndHistoryLoadsOnlyAfterATap() {
+        compose.onNodeWithText("今日剩余", substring = true).assertDoesNotExist()
         send()
         compose.onNodeWithTag("assistant-conversation").performScrollToNode(hasTestTag("assistant-stream-answer"))
         compose.waitUntil(10_000) { visibleNativeText("先看看") }
@@ -144,6 +148,7 @@ class AssistantStreamingUiTest {
         compose.onNodeWithTag("assistant-conversation").performScrollToNode(hasTestTag("assistant-message:1"))
         compose.onNodeWithTag("assistant-stream-answer").assertDoesNotExist()
         compose.onNodeWithText("复制", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("今日剩余", substring = true).assertDoesNotExist()
         assertEquals(1, streamPosts.get())
         assertEquals(0, historyGets.get())
         compose.onNodeWithTag("assistant-open-history").assertIsDisplayed()
@@ -182,7 +187,7 @@ class AssistantStreamingUiTest {
     }
 
     @Test fun rejectedQuestionRemainsEditableWithoutCreatingAnAnswerBubble() {
-        rejectBeforeOutput.set(true)
+        rejectionStatus.set(422)
         send()
         val rejection = hasText("AI 查询次数已达上限，请缩短问题后重试", substring = true)
         compose.waitUntil(10_000) { compose.onAllNodes(rejection).fetchSemanticsNodes().isNotEmpty() }
@@ -191,6 +196,17 @@ class AssistantStreamingUiTest {
         compose.onNodeWithTag("assistant-stream-answer").assertDoesNotExist()
         assertEquals(1, streamPosts.get())
         assertEquals(0, historyGets.get())
+    }
+
+    @Test fun rateLimitDisplaysServerFeedbackWithoutShowingAllowanceOrDiscardingTheQuestion() {
+        rejectionStatus.set(429)
+        send()
+        val rejection = hasText("本分钟模型请求已达上限，请稍后重试", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodes(rejection).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(rejection).assertTextContains("状态码 429", substring = true)
+        compose.onNodeWithText("今日剩余", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("assistant-chat-input").assertTextContains("哪台空闲？")
+        assertEquals(1, streamPosts.get())
     }
 
     private fun send() {

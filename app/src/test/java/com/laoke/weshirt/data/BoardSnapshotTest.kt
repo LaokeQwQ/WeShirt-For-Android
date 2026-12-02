@@ -38,6 +38,23 @@ class BoardSnapshotTest {
         assertEquals(previous, preferLatestBoard(incoming.copy(updatedAt = null), "one", "one", previous, 20L).machines)
     }
 
+    @Test fun liveOccupancyCanClearAStaleUncollectedFlagWithoutWaitingForDeviceSync() {
+        val machine = Machine("washer", "洗衣机", "1", "washer", "idle", null, "旧备注", true, true, "",
+            occupantId = "previous-owner", suspectedUncollected = true)
+        val cleared = machine.withPublicOccupancy(null)
+        assertFalse(cleared.suspectedUncollected)
+        assertTrue(cleared.occupantId.isEmpty())
+        assertTrue(cleared.note.isEmpty())
+        assertFalse(cleared.disinfectant)
+        assertFalse(cleared.selfCleaned)
+        assertEquals("idle", cleared.state)
+
+        val newOccupancy = JSONObject("""{"userId":"next-owner","suspectedUncollected":true}""")
+        assertTrue(cleared.withPublicOccupancy(newOccupancy).suspectedUncollected)
+        assertEquals("next-owner", cleared.withPublicOccupancy(newOccupancy).occupantId)
+        assertFalse(cleared.copy(state = "occupied").withPublicOccupancy(newOccupancy).suspectedUncollected)
+    }
+
     @Test fun failedSyncCarriesPersistentWarningAndServerEventIdEvenIfTheRequestSucceeded() {
         val response = JSONObject("""{"board":{"dormBuilding":"one","floors":[]},"freshness":{"syncFailed":true,"eventId":"evt_sync_failure","stale":true}}""")
         val warning = parseBoardSnapshot(response, "one").warning.orEmpty()
