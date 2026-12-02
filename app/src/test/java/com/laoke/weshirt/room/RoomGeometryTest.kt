@@ -116,6 +116,25 @@ class RoomGeometryTest {
         assertTrue(RoomUtilityLayout.noticeCenterY + RoomUtilityLayout.noticeHeight / 2 < 2.6f)
     }
 
+    @Test fun liuyuanUsesItsOwnRearWindowAndFiveDosingStations() {
+        val room = RoomGeometry.liuyuanEnvironment()
+        val wall = room.getValue(RoomMaterial.PAINT)
+        val glass = room.getValue(RoomMaterial.GLOW)
+        val window = 0 until glass.vertexCount
+        assertTrue(window.count { glass.positions[it * 3 + 2] < -2.30f && glass.positions[it * 3 + 1] < 2.4f } > 20)
+        assertTrue(wall.positions.any { abs(it - 2.59f) < .0001f })
+        val washSlots = RoomLayout.liuyuanSlots.filterNot { it.dryer }
+        val enamel = RoomGeometry.machineBodies(RoomLayout.liuyuanSlots, RoomScene.LIUYUAN).getValue(RoomMaterial.ENAMEL)
+        val blue = RoomGeometry.rgb(0x3F8FD2).toList()
+        val dispensers = (0 until enamel.vertexCount).filter { enamel.colors.slice(it * 4 until it * 4 + 4) == blue }
+        assertEquals(washSlots.size, washSlots.count { slot ->
+            dispensers.any { index -> abs(enamel.positions[index * 3 + 2] - slot.z) < .20f }
+        })
+        for (slot in RoomLayout.liuyuanSlots.filter { it.dryer }) {
+            assertTrue(dispensers.none { index -> abs(enamel.positions[index * 3 + 2] - slot.z) < .05f })
+        }
+    }
+
     @Test fun queueGeometryIsCappedAndEmptyQueuesAllocateNoVertices() {
         val slot = RoomLayout.slots.first()
         assertEquals(0, RoomGeometry.queueBuckets(slot, 0).vertexCount)

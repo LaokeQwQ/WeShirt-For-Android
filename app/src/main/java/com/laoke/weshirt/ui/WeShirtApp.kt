@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.laoke.weshirt.ui
 
+import com.laoke.weshirt.room.RoomScene
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -96,7 +98,7 @@ import kotlinx.coroutines.delay
                             val current = vm.state.value
                             if (current.tab == 0 && current.endpoint == state.endpoint && current.building == state.building &&
                                 current.machines.any { it.id == machine.id }) selectedId = machine.id
-                        }, onQuality = vm::message, allow3D = state.building.equals("guiyuan", ignoreCase = true),
+                        }, onQuality = vm::message, allow3D = RoomScene.forBuilding(state.building) != null,
                             onViewChanged = { selectedId = null })
                         1 -> LaundryScreen(state, vm, onLogin)
                         2 -> key(state.endpoint, state.profile?.id) { ChannelScreen(state, vm, onLogin) }

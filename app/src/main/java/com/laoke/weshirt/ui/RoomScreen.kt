@@ -36,6 +36,8 @@ import com.laoke.weshirt.room.*
 import kotlinx.coroutines.delay
 
 @Composable fun RoomScreen(state: AppState, onMachine: (Machine) -> Unit, onQuality: (String) -> Unit, allow3D: Boolean = true, onViewChanged: () -> Unit = {}) {
+    val scene = RoomScene.forBuilding(state.building) ?: RoomScene.GUIYUAN
+    val preview = scene == RoomScene.LIUYUAN
     var threeD by rememberSaveable(state.endpoint, state.building, allow3D) { mutableStateOf(allow3D) }
     var rendererUnavailable by rememberSaveable(state.endpoint, state.building) { mutableStateOf(false) }
     var onlyFavorites by rememberSaveable(state.endpoint, state.building) { mutableStateOf(false) }
@@ -57,12 +59,15 @@ import kotlinx.coroutines.delay
         state.machines.filter { !onlyFavorites || it.id in state.favorites }
             .sortedWith(compareBy<Machine> { it.availability(now) }.thenBy { it.slot.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.slot }.thenBy { it.id })
     }
-    val projection = remember(state.machines, state.queues, now / 30_000) {
-        val counts = state.queues.groupingBy { it.str("machineId") }.eachCount()
-        projectWebRoom(state.machines, now).let { room -> room.copy(machines = room.machines.map { it.copy(queueCount = counts[it.id] ?: 0) }) }
+    val projection = remember(preview, state.machines, state.queues, now / 30_000) {
+        if (preview) WebRoomProjection(emptyList(), false) else {
+            val counts = state.queues.groupingBy { it.str("machineId") }.eachCount()
+            projectWebRoom(state.machines, now).let { room -> room.copy(machines = room.machines.map { it.copy(queueCount = counts[it.id] ?: 0) }) }
+        }
     }
-    val showing3D = allow3D && threeD && !rendererUnavailable && projection.hasBoundMachines
-    LaunchedEffect(showing3D) {
+    val sceneAvailable = preview || projection.hasBoundMachines
+    val showing3D = allow3D && threeD && !rendererUnavailable && sceneAvailable
+    LaunchedEffect(showing3D, scene) {
         selectedMachineId = null
         facility = null
         onViewChanged()
@@ -81,42 +86,48 @@ import kotlinx.coroutines.delay
     val compactScroll = rememberScrollState()
     Column(Modifier.fillMaxSize().let { if (showing3D && compact) it.verticalScroll(compactScroll) else it }, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
         RoomDataNotice(state.boardFromCache, state.boardWarning)
-        if(allow3D) RoomViewModeSwitch(showing3D, projection.hasBoundMachines,
+        if(allow3D) RoomViewModeSwitch(showing3D, sceneAvailable,
             showRoom = { rendererUnavailable = false; threeD = true }, showList = { threeD = false })
         if(showing3D) {
-            RoomToolsToolbar(onlyFavorites, { onlyFavorites = !onlyFavorites }, { facility = RoomFacility.BOILER })
+            if (!preview) RoomToolsToolbar(onlyFavorites, { onlyFavorites = !onlyFavorites }, { facility = RoomFacility.BOILER })
             Box(Modifier.fillMaxWidth().let { if (compact) it.height((roomHeight - 188.dp).coerceAtLeast(180.dp)) else it.weight(1f) }.padding(horizontal = 12.dp).clip(RoundedCornerShape(28.dp)).testTag("native-room-scene")) {
-                AndroidView(factory = { context -> LaundryRoomView(context).also { view ->
-                    renderer = view
-                    view.onMachineSelected = { id -> currentMachines.find { it.id == id }?.let { selectedMachineId = id; currentOnMachine(it) } ?: currentOnQuality("该机位尚未绑定设备，请在机器列表选择") }
-                    view.onFacilitySelected = { facility = it }
-                    view.onQualityChanged = { quality -> if(quality.showDowngradeNotice) notice = "为保持流畅，已自动调整画质 · ${quality.targetFps} 帧" }
-                    view.onRendererError = { _ ->
-                        // Scene setup is optional. The list remains the source of truth
-                        // when a device/driver cannot create the native room.
-                        rendererUnavailable = true
-                        threeD = false
-                    }
-                } }, modifier = Modifier.fillMaxSize(), onRelease = { released ->
-                    released.dispose()
-                    if(renderer === released) renderer = null
-                }, update = { it.setMachines(projection.machines); it.setPerformanceMode(runCatching { PerformanceMode.valueOf(state.quality) }.getOrDefault(PerformanceMode.AUTO)) })
+                key(scene) {
+                    AndroidView(factory = { context -> LaundryRoomView(context, roomScene = scene).also { view ->
+                        renderer = view
+                        view.onMachineSelected = { id -> currentMachines.find { it.id == id }?.let { selectedMachineId = id; currentOnMachine(it) } ?: currentOnQuality("该机位尚未绑定设备，请在机器列表选择") }
+                        view.onFacilitySelected = { facility = it }
+                        view.onQualityChanged = { quality -> if(quality.showDowngradeNotice) notice = "为保持流畅，已自动调整画质 · ${quality.targetFps} 帧" }
+                        view.onRendererError = { _ ->
+                            // The list remains available when the device cannot create the 3D room.
+                            rendererUnavailable = true
+                            threeD = false
+                        }
+                    } }, modifier = Modifier.fillMaxSize(), onRelease = { released ->
+                        released.dispose()
+                        if(renderer === released) renderer = null
+                    }, update = {
+                        it.setMachines(projection.machines)
+                        it.setPerformanceMode(runCatching { PerformanceMode.valueOf(state.quality) }.getOrDefault(PerformanceMode.AUTO))
+                    })
+                }
                 FilledTonalIconButton(onClick = { selectedMachineId = null; renderer?.resetCamera() }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
                     Icon(Icons.Outlined.RestartAlt, "返回房间全景")
                 }
                 Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .94f), shape = RoundedCornerShape(12.dp)) {
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf("空闲" to Color(0xFF16803D), "使用中" to Color(0xFFB46909), "故障" to Color(0xFFDC2626)).forEach { (label, color) ->
+                        val legend = if (preview) listOf("机位尚未绑定" to MaterialTheme.colorScheme.onSurface)
+                            else listOf("空闲" to Color(0xFF16803D), "使用中" to Color(0xFFB46909), "故障" to Color(0xFFDC2626))
+                        legend.forEach { (label, color) ->
                             Text(label, color = color, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
-                if(machines.isEmpty()) Surface(Modifier.align(Alignment.Center).padding(24.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .95f)) {
+                if(!preview && machines.isEmpty()) Surface(Modifier.align(Alignment.Center).padding(24.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .95f)) {
                     Text(if(onlyFavorites) "还没有收藏机器" else "当前楼栋暂无机器数据", Modifier.padding(20.dp))
                 }
                 if(notice != null) Surface(Modifier.align(Alignment.TopCenter).padding(16.dp), color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(16.dp)) { Text(notice!!, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodySmall) }
             }
-            RoomMachineShortcuts(
+            if (!preview) RoomMachineShortcuts(
                 machines = if (onlyFavorites) projection.machines.filter { it.id in state.favorites } else projection.machines,
                 selectedId = selectedMachineId,
                 onSelect = { target -> currentMachines.find { it.id == target.id }?.let { machine ->
@@ -126,8 +137,9 @@ import kotlinx.coroutines.delay
                 } },
                 compact = compact
             )
-            if (!compact) Text("拖动环视 · 双指缩放 · 点按机器查看", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!compact && onlyFavorites && machines.isEmpty()) Text("在机器详情中收藏后，可在这里快速选择。", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
+            if (!compact) Text(if (preview) "拖动环视 · 双指缩放" else "拖动环视 · 双指缩放 · 点按机器查看",
+                Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!preview && !compact && onlyFavorites && machines.isEmpty()) Text("在机器详情中收藏后，可在这里快速选择。", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
         }
         if (!showing3D) {
             viewState.SaveableStateProvider("machine-list") {
@@ -146,7 +158,7 @@ import kotlinx.coroutines.delay
                     }) else null,
                 )
             }
-        } else if (!compact) FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        } else if (!preview && !compact) FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val idle = machines.count { it.state == "idle" && !it.suspectedUncollected }
             Text("${machines.size} 台机器", style = MaterialTheme.typography.labelLarge)
             Text("$idle 台空闲", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)

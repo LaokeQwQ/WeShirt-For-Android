@@ -17,5 +17,3 @@ fragment {
         material.baseColor = vec4(getColor().rgb * alpha, alpha);
     }
 }
-
-
