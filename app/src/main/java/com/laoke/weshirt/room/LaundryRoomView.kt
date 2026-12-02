@@ -95,6 +95,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     private val garmentMeshes = mutableMapOf<String, NativeMesh>()
     private val garmentAngles = mutableMapOf<String, Float>()
     private val doorMeshes = mutableMapOf<String, NativeMesh>()
+    private val glassMeshes = mutableMapOf<String, NativeMesh>()
     private val doorAngles = mutableMapOf<String, Float>()
     private val waterMeshes = mutableMapOf<String, NativeMesh>()
     private val bucketMeshes = mutableMapOf<String, NativeMesh>()
@@ -290,6 +291,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
                 statusMeshes.values.toList().forEach(::destroyMesh); statusMeshes.clear()
                 garmentMeshes.values.toList().forEach(::destroyMesh); garmentMeshes.clear(); garmentAngles.clear()
                 doorMeshes.values.toList().forEach(::destroyMesh); doorMeshes.clear(); doorAngles.clear()
+                glassMeshes.values.toList().forEach(::destroyMesh); glassMeshes.clear()
                 waterMeshes.values.toList().forEach(::destroyMesh); waterMeshes.clear()
                 bucketMeshes.values.toList().forEach(::destroyMesh); bucketMeshes.clear()
                 positions = nextPositions
@@ -306,7 +308,8 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             positions.forEachIndexed { index, slot ->
                 val machine = next[slot.slot]
                 if (doorMeshes[slot.slot] == null) {
-                    doorMeshes[slot.slot] = createMesh(RoomGeometry.door(slot), RoomMaterial.METAL)
+                    doorMeshes[slot.slot] = createMesh(RoomGeometry.door(slot), RoomMaterial.STEEL)
+                    glassMeshes[slot.slot] = createMesh(RoomGeometry.doorGlass(slot), RoomMaterial.GLASS)
                     doorAngles[slot.slot] = if (machine?.state == RoomMachineState.IDLE) OPEN_DOOR_ANGLE else 0f
                     updateDoorTransform(slot, requireNotNull(doorAngles[slot.slot]))
                 }
@@ -570,13 +573,31 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     }
 
     private fun createMaterials(e: Engine) {
-        val lit = RoomMaterialAssets.material(context, e, false).also(materials::add)
-        val unlit = RoomMaterialAssets.material(context, e, true).also(materials::add)
+        val lit = RoomMaterialAssets.material(context, e, "room-surfaces").also(materials::add)
+        val unlit = RoomMaterialAssets.material(context, e, "room-lights").also(materials::add)
+        val drum = RoomMaterialAssets.material(context, e, "room-drum").also(materials::add)
+        val glass = RoomMaterialAssets.material(context, e, "room-glass").also(materials::add)
         RoomMaterial.entries.forEach { kind ->
-            instances[kind] = (if (kind == RoomMaterial.GLOW) unlit else lit).createInstance().apply {
-                if (kind != RoomMaterial.GLOW) {
-                    setParameter("roughness", when (kind) { RoomMaterial.METAL -> .28f; RoomMaterial.ENAMEL -> .36f; RoomMaterial.CLOTH -> 1f; else -> .78f })
-                    setParameter("metallic", if (kind == RoomMaterial.METAL) .65f else 0f)
+            val material = when (kind) {
+                RoomMaterial.GLOW -> unlit
+                RoomMaterial.DRUM -> drum
+                RoomMaterial.GLASS -> glass
+                else -> lit
+            }
+            instances[kind] = material.createInstance().apply {
+                if (material == lit) {
+                    setParameter("roughness", when (kind) {
+                        RoomMaterial.METAL -> .39f
+                        RoomMaterial.STEEL -> .54f
+                        RoomMaterial.ENAMEL -> .36f
+                        RoomMaterial.CLOTH -> .96f
+                        else -> .78f
+                    })
+                    setParameter("metallic", when (kind) {
+                        RoomMaterial.METAL -> .65f
+                        RoomMaterial.STEEL -> .50f
+                        else -> 0f
+                    })
                 }
             }
         }
@@ -585,6 +606,8 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         // Do not let a reduced-motion, otherwise static room sleep before that work finishes.
         queueMaterialCompilation(e, lit, LIT_VARIANTS)
         queueMaterialCompilation(e, unlit, 0)
+        queueMaterialCompilation(e, drum, LIT_VARIANTS)
+        queueMaterialCompilation(e, glass, Material.UserVariantFilterBit.DIRECTIONAL_LIGHTING)
         e.flush()
     }
 
@@ -607,11 +630,14 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         orientation.getQuatsAsFloat(tangentBuffer)
         orientation.destroy()
         tangentBuffer.rewind()
-        val vb = VertexBuffer.Builder().vertexCount(data.vertexCount).bufferCount(3)
+        val layout = VertexBuffer.Builder().vertexCount(data.vertexCount).bufferCount(if (data.uv == null) 3 else 4)
             .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3)
             .attribute(VertexBuffer.VertexAttribute.TANGENTS, 1, VertexBuffer.AttributeType.FLOAT4)
-            .attribute(VertexBuffer.VertexAttribute.COLOR, 2, VertexBuffer.AttributeType.FLOAT4).build(e)
+            .attribute(VertexBuffer.VertexAttribute.COLOR, 2, VertexBuffer.AttributeType.FLOAT4)
+        if (data.uv != null) layout.attribute(VertexBuffer.VertexAttribute.UV0, 3, VertexBuffer.AttributeType.FLOAT2)
+        val vb = layout.build(e)
         vb.setBufferAt(e, 0, floatBuffer(data.positions)); vb.setBufferAt(e, 1, tangentBuffer); vb.setBufferAt(e, 2, floatBuffer(data.colors))
+        data.uv?.let { vb.setBufferAt(e, 3, floatBuffer(it)) }
         val ib = IndexBuffer.Builder().indexCount(data.indices.size).bufferType(IndexBuffer.Builder.IndexType.UINT).build(e)
         val indexBuffer = ByteBuffer.allocateDirect(data.indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer().apply { put(data.indices); flip() }
         ib.setBuffer(e, indexBuffer)
@@ -625,9 +651,10 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         }
         val bounds = Box((minimum[0] + maximum[0]) / 2, (minimum[1] + maximum[1]) / 2, (minimum[2] + maximum[2]) / 2,
             max(.001f, (maximum[0] - minimum[0]) / 2), max(.001f, (maximum[1] - minimum[1]) / 2), max(.001f, (maximum[2] - minimum[2]) / 2))
+        val opaque = material != RoomMaterial.GLOW && material != RoomMaterial.GLASS
         RenderableManager.Builder(1).boundingBox(bounds).culling(true)
             .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vb, ib).material(0, requireNotNull(instances[material]))
-            .castShadows(material != RoomMaterial.GLOW).receiveShadows(material != RoomMaterial.GLOW).build(e, entity)
+            .castShadows(opaque).receiveShadows(opaque).build(e, entity)
         scene?.addEntity(entity)
         return NativeMesh(entity, vb, ib).also(meshes::add)
     }
@@ -654,7 +681,9 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
 
     private fun updateDoorTransform(slot: RoomSlot, angle: Float) {
         val radius = if (slot.dryer) .23f else .205f
-        setMeshPose(doorMeshes[slot.slot], slot.point(-radius * .95f, .53f, .365f), slot.yaw + angle)
+        val hinge = slot.point(-radius * .95f, .53f, .365f)
+        setMeshPose(doorMeshes[slot.slot], hinge, slot.yaw + angle)
+        setMeshPose(glassMeshes[slot.slot], hinge, slot.yaw + angle)
     }
 
     private fun setMeshPose(mesh: NativeMesh?, center: Vec3, angle: Float) {
@@ -860,7 +889,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             swapChain?.let { remaining -> swapChain = null; e.destroySwapChain(remaining); e.flushAndWait() }
             meshes.toList().forEach(::destroyMesh)
             statusMeshes.clear(); garmentMeshes.clear(); environmentMeshes.clear(); bodyMeshes.clear()
-            doorMeshes.clear(); doorAngles.clear(); garmentAngles.clear(); waterMeshes.clear(); bucketMeshes.clear(); windowMeshes.clear(); faucetMesh = null
+            doorMeshes.clear(); glassMeshes.clear(); doorAngles.clear(); garmentAngles.clear(); waterMeshes.clear(); bucketMeshes.clear(); windowMeshes.clear(); faucetMesh = null
             if (lightEntity != 0) {
                 scene?.remove(lightEntity); e.destroyEntity(lightEntity); EntityManager.get().destroy(lightEntity); lightEntity = 0
             }
@@ -919,11 +948,10 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
 
 /** Material packages are built with the pinned Filament compiler, never on a user's UI thread. */
 private object RoomMaterialAssets {
-    private val packages = mutableMapOf<Boolean, ByteArray>()
+    private val packages = mutableMapOf<String, ByteArray>()
 
-    fun material(context: Context, engine: Engine, unlit: Boolean): Material {
-        val bytes = packages.getOrPut(unlit) {
-            val name = if (unlit) "room-lights" else "room-surfaces"
+    fun material(context: Context, engine: Engine, name: String): Material {
+        val bytes = packages.getOrPut(name) {
             context.assets.open("materials/$name.filamat").use { it.readBytes() }
                 .also { check(it.isNotEmpty()) { "ROOM_MATERIAL_INVALID" } }
         }

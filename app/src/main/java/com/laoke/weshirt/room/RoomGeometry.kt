@@ -123,8 +123,9 @@ internal object RoomLayout {
     }
 }
 
-internal enum class RoomMaterial { PAINT, ENAMEL, METAL, CLOTH, GLOW }
-internal data class MeshData(val positions: FloatArray, val normals: FloatArray, val colors: FloatArray, val indices: IntArray) {
+internal enum class RoomMaterial { PAINT, ENAMEL, METAL, STEEL, DRUM, CLOTH, GLASS, GLOW }
+internal data class MeshData(val positions: FloatArray, val normals: FloatArray, val colors: FloatArray, val indices: IntArray,
+                             val uv: FloatArray? = null) {
     val vertexCount get() = positions.size / 3
 }
 
@@ -232,9 +233,12 @@ internal object RoomGeometry {
     fun machineBodies(positions: List<RoomSlot> = RoomLayout.slots): Map<RoomMaterial, MeshData> {
         val paint = MeshBuilder()
         val metal = MeshBuilder()
+        val steel = MeshBuilder()
+        val drums = MeshBuilder(textured = true)
         for (slot in positions) {
             val body = MeshBuilder()
             val detail = MeshBuilder()
+            val paddles = MeshBuilder()
             val height = if (slot.dryer) 1.02f else .95f
             val radius = if (slot.dryer) .23f else .205f
             val enamel = rgb(if (slot.dryer) 0xE1E4E3 else 0xF0F2F0)
@@ -256,34 +260,14 @@ internal object RoomGeometry {
             body.beveledBox(.123f, height - .101f, .356f, .191f, .072f, .017f, .005f, rgb(0x182A34))
             body.cylinder(.267f, height - .101f, .361f, .021f, .018f, rgb(0x697C85), segments = 16)
 
-            // Deep stainless drum, rubber gasket, and perforations remain behind
-            // the opening, so moving clothes are inside the cabinet instead of on it.
-            // Overlap the tube's inner edge: a smaller cap leaked the white rear
-            // cabinet through a bright crescent around the bottom of the drum.
-            detail.cylinder(0f, .53f, .105f, radius - .004f, .012f, rgb(0x798990), segments = 40)
-            detail.tube(0f, .53f, .21f, radius - .006f, .20f, rgb(0x91A0A7), segments = 40)
-            detail.annulus(0f, .53f, .319f, radius - .008f, radius + .025f, rgb(0x26363D), segments = 40)
-            detail.annulus(0f, .53f, .334f, radius + .004f, radius + .019f, rgb(0x53656D), segments = 40)
-            for (ring in 0..1) for (i in 0 until 16) {
-                val a = (i + ring * .5) * Math.PI * 2 / 16
-                val r = radius * if (ring == 0) .66 else .86
-                detail.cylinder((cos(a) * r).toFloat(), .53f + (sin(a) * r).toFloat(), .114f,
-                    .005f, .003f, rgb(0x253D48), segments = 5)
-            }
-            // Shallow stamped ribs and staggered perforations follow the curved steel wall.
+            val drum = MeshBuilder(textured = true).apply { drumInterior(radius) }.build()
+            drums.append(drum, slot)
+            body.annulus(0f, .53f, .319f, radius - .008f, radius + .025f, rgb(0x28343B), segments = 48)
+            paddles.annulus(0f, .53f, .334f, radius + .004f, radius + .019f, rgb(0x9AA7AD), segments = 48)
             val wall = radius - .006f
-            fun drumPoint(a: Double, r: Float, z: Double) =
-                Vec3(cos(a) * r, .53f + sin(a) * r, z)
-            for (row in 0..3) for (column in 0 until 30) {
-                val a = (column + (row % 2) * .5) * 2 * Math.PI / 30
-                val z = .139 + row * .044
-                val r = wall - .0015f
-                detail.face(drumPoint(a - .022, r, z), drumPoint(a, r, z + .004),
-                    drumPoint(a + .022, r, z), drumPoint(a, r, z - .004), rgb(0x384952))
-            }
             for (blade in 0..2) {
                 val a = (blade + .25) * Math.PI * 2 / 3
-                detail.drumPaddle(drumPoint(a, wall, .21), a, rgb(0xA1B0B7))
+                paddles.drumPaddle(Vec3(cos(a) * wall, .53f + sin(a) * wall, .21), a, rgb(0xA1B0B7))
             }
             // Feet, inset plinth and washer filter cap / dryer lint ventilation.
             body.box(0f, .037f, .015f, .59f, .035f, .57f, rgb(0x26363E))
@@ -301,7 +285,7 @@ internal object RoomGeometry {
             // the door and pipes. Merge them into this static material batch.
             body.append(RoomNumberPlate.mesh(slot), RoomSlot("decal", 0f, 0f))
             // The Web room places dosing equipment and utility lines behind each
-            // washer. Keep these static details batched in the same two materials.
+            // washer. Keep static details batched across all machines.
             body.coveredSocket(.29f, 1.57f, -.57f)
             detail.wallCable(.29f, 1.509f, -.525f)
             if (!slot.dryer) {
@@ -325,8 +309,10 @@ internal object RoomGeometry {
             }
             paint.append(body.build(), slot)
             metal.append(detail.build(), slot)
+            steel.append(paddles.build(), slot)
         }
-        return mapOf(RoomMaterial.ENAMEL to paint.build(), RoomMaterial.METAL to metal.build())
+        return mapOf(RoomMaterial.ENAMEL to paint.build(), RoomMaterial.METAL to metal.build(),
+            RoomMaterial.STEEL to steel.build(), RoomMaterial.DRUM to drums.build())
     }
 
     fun status(slot: RoomSlot, state: RoomMachineState): MeshData {
@@ -351,8 +337,12 @@ internal object RoomGeometry {
     }
 
     /** Three overlapping pieces with shaped sleeves, fabric folds and stitched hems. */
+    private val garmentPile by lazy(::buildGarments)
+
     @Suppress("UNUSED_PARAMETER")
-    fun garments(slotIndex: Int): MeshData {
+    fun garments(slotIndex: Int): MeshData = garmentPile
+
+    private fun buildGarments(): MeshData {
         val shirt = listOf(-.24f to .53f, -.45f to .48f, -.58f to .39f, -.75f to .16f, -.77f to .09f,
             -.58f to -.035f, -.53f to -.025f, -.38f to .12f, -.36f to -.19f, -.41f to -.46f, -.38f to -.51f,
             -.13f to -.535f, .14f to -.50f, .38f to -.52f, .42f to -.47f, .38f to -.19f, .39f to .16f,
@@ -362,6 +352,15 @@ internal object RoomGeometry {
             -.35f to -.53f, -.13f to -.55f, -.09f to -.49f, -.05f to -.21f, .0f to .048f, .055f to -.20f,
             .13f to -.51f, .19f to -.54f, .40f to -.50f, .43f to -.46f, .40f to -.14f, .39f to .23f, .38f to .51f)
         val pile = MeshBuilder()
+        fun easedOutline(points: List<Pair<Float, Float>>) = points.flatMapIndexed { index, corner ->
+            val before = points[(index + points.lastIndex) % points.size]
+            val after = points[(index + 1) % points.size]
+            val entry = mix(corner, before, .19f)
+            val exit = mix(corner, after, .19f)
+            listOf(entry, mix(mix(entry, corner, .5f), mix(corner, exit, .5f), .5f), exit)
+        }
+        val shirtCut = easedOutline(shirt)
+        val trouserCut = easedOutline(trousers)
         fun piece(outline: List<Pair<Float, Float>>, color: Int, x: Float, y: Float, z: Float,
                   sx: Float, sy: Float, sz: Float, angle: Float) {
             val flat = MeshBuilder().apply { polygon(outline, 0f, rgb(color)) }.build()
@@ -369,15 +368,24 @@ internal object RoomGeometry {
             fun point(at: Pair<Float, Float>, lift: Float = 0f): Vec3 {
                 val (ox, oy) = at
                 val px = ox * sx; val py = oy * sy
+                val fold = .044f * sin(ox * 5 + oy * 1.6f) + .030f * sin(oy * 6 - ox * 4) +
+                    .010f * cos(ox * 12 + oy * 5) + .018f * (1 - ox * ox - oy * oy)
                 return Vec3((x + px * cos(angle) - py * sin(angle)).toDouble(),
                     (y + px * sin(angle) + py * cos(angle)).toDouble(),
-                    (z + (sin(ox * 5 + oy * 1.6f) * .035f + sin(oy * 6 - ox * 4) * .024f + .017f * cos(ox * 15 + oy * 5)) * sz + lift).toDouble())
+                    (z + fold * sz + lift).toDouble())
             }
             fun outlinePoint(index: Int) = flat.positions[index * 3] to flat.positions[index * 3 + 1]
             fun midpoint(a: Pair<Float, Float>, b: Pair<Float, Float>) = (a.first + b.first) / 2 to (a.second + b.second) / 2
             fun fold(a: Pair<Float, Float>, b: Pair<Float, Float>, c: Pair<Float, Float>) {
-                val foldShade = 1f - .055f * (1 + sin((a.first + b.first + c.first) * 3 + (a.second + b.second + c.second) * 1.4f))
-                pile.triangle(point(a), point(b), point(c), floatArrayOf(tint[0] * foldShade, tint[1] * foldShade, tint[2] * foldShade, 1f))
+                fun surface(at: Pair<Float, Float>): SurfaceVertex {
+                    val (ox, oy) = at
+                    val along = point((ox + .001f) to oy) - point((ox - .001f) to oy)
+                    val across = point(ox to (oy + .001f)) - point(ox to (oy - .001f))
+                    val shade = .92f + .063f * cos(ox * 7 + oy * 1.4f) + .023f * cos(oy * 8 - ox * 3)
+                    return SurfaceVertex(point(at), along.cross(across).normalized(),
+                        floatArrayOf(tint[0] * shade, tint[1] * shade, tint[2] * shade, 1f))
+                }
+                pile.smoothTriangle(surface(a), surface(b), surface(c))
             }
             for (i in flat.indices.indices step 3) {
                 val a = outlinePoint(flat.indices[i]); val b = outlinePoint(flat.indices[i + 1]); val c = outlinePoint(flat.indices[i + 2])
@@ -385,20 +393,26 @@ internal object RoomGeometry {
                 fold(a, ab, ca); fold(ab, b, bc); fold(ca, bc, c); fold(ab, bc, ca)
             }
             val stitch = floatArrayOf(tint[0] * .76f, tint[1] * .76f, tint[2] * .76f, 1f)
-            val seams = if (outline === shirt) listOf(
+            val seams = if (outline === shirtCut) listOf(
                 listOf(-.215f to .468f, -.16f to .389f, -.08f to .355f, .0f to .344f, .08f to .355f, .16f to .389f, .215f to .468f),
                 listOf(-.36f to -.47f, -.12f to -.491f, .15f to -.46f, .37f to -.477f),
-            ) else listOf(listOf(-.35f to .461f, -.05f to .453f, .35f to .461f))
+                listOf(-.72f to .119f, -.60f to .037f, -.56f to .029f),
+                listOf(.55f to .062f, .60f to .069f, .70f to .155f),
+            ) else listOf(listOf(-.35f to .461f, -.05f to .453f, .35f to .461f),
+                listOf(-.025f to .435f, -.037f to .313f, -.021f to .242f))
             for (seam in seams) for ((a, b) in seam.zipWithNext()) {
                 val ap = a.first to (a.second + .013f); val bp = b.first to (b.second + .013f)
                 pile.face(point(a, .011f), point(b, .011f), point(bp, .011f), point(ap, .011f), stitch)
             }
         }
-        piece(trousers, 0x537BA6, -.31f, -.31f, -.035f, .7f, .85f, .65f, -.35f)
-        piece(shirt, 0xC68A7E, .4f, -.1f, -.018f, .6f, .7f, .7f, .45f)
-        piece(shirt, 0xF0EEE4, 0f, .12f, .045f, 1.05f, 1.05f, .75f, -.12f)
+        piece(trouserCut, 0x537BA6, -.31f, -.31f, -.035f, .7f, .85f, .65f, -.35f)
+        piece(shirtCut, 0xC68A7E, .4f, -.1f, -.018f, .6f, .7f, .7f, .45f)
+        piece(shirtCut, 0xF0EEE4, 0f, .12f, .045f, 1.05f, 1.05f, .75f, -.12f)
         return pile.build()
     }
+
+    private fun mix(a: Pair<Float, Float>, b: Pair<Float, Float>, t: Float) =
+        (a.first * (1f - t) + b.first * t) to (a.second * (1f - t) + b.second * t)
 
     /** Vertices relative to the hinge; opening changes only a native transform. */
     fun door(slot: RoomSlot): MeshData = MeshBuilder().apply {
@@ -407,13 +421,14 @@ internal object RoomGeometry {
         torus(x, 0f, 0f, radius + .012f, .027f, rgb(0xC0CBD1))
         annulus(x, 0f, .028f, radius - .028f, radius + .006f, rgb(0x233740), segments = 40)
         torusArc(x, 0f, .031f, radius - .025f, .009f, 0f, (Math.PI * 2).toFloat(), rgb(0x596E79), segments = 40)
-        // Curved highlights suggest the glass without an opaque centre or a
-        // full transparent shell that would obscure clothes and add layered overdraw.
-        torusArc(x, 0f, .040f, radius * .70f, .007f, .48f, 1.28f, rgb(0xACC5CF), segments = 12)
-        torusArc(x, 0f, .043f, radius * .64f, .0035f, .64f, 1.12f, rgb(0xE3EFF1), segments = 10)
         beveledBox(x + radius + .012f, 0f, .024f, .043f, .112f, .052f, .008f, rgb(0x354C59))
         box(-.017f, -.052f, -.006f, .028f, .055f, .049f, rgb(0x8C9EA6))
         box(-.017f, .052f, -.006f, .028f, .055f, .049f, rgb(0x8C9EA6))
+    }.build()
+
+    fun doorGlass(slot: RoomSlot): MeshData = MeshBuilder().apply {
+        val radius = if (slot.dryer) .23f else .205f
+        glassDome(radius * .95f, radius - .026f)
     }.build()
 
     fun queueBuckets(slot: RoomSlot, count: Int): MeshData = MeshBuilder().apply {
@@ -453,17 +468,21 @@ internal object RoomGeometry {
     )
 }
 
-internal class MeshBuilder {
+internal data class SurfaceVertex(val point: Vec3, val normal: Vec3, val color: FloatArray)
+
+internal class MeshBuilder(textured: Boolean = false) {
     private val positions = ArrayList<Float>()
     private val normals = ArrayList<Float>()
     private val colors = ArrayList<Float>()
     private val indices = ArrayList<Int>()
+    private val uvs = if (textured) ArrayList<Float>() else null
 
-    private fun vertex(point: Vec3, normal: Vec3, color: FloatArray): Int {
+    private fun vertex(point: Vec3, normal: Vec3, color: FloatArray, u: Float = 0f, v: Float = 0f): Int {
         val index = positions.size / 3
         positions.add(point.x.toFloat()); positions.add(point.y.toFloat()); positions.add(point.z.toFloat())
         normals.add(normal.x.toFloat()); normals.add(normal.y.toFloat()); normals.add(normal.z.toFloat())
         color.forEach(colors::add)
+        uvs?.let { it.add(u); it.add(v) }
         return index
     }
 
@@ -475,6 +494,10 @@ internal class MeshBuilder {
     }
 
     fun face(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: FloatArray) = quad(a, b, c, d, color)
+
+    fun smoothTriangle(a: SurfaceVertex, b: SurfaceVertex, c: SurfaceVertex) {
+        for (corner in listOf(a, b, c)) indices.add(vertex(corner.point, corner.normal, corner.color))
+    }
 
     fun spareFaucet(y: Float) {
         val chrome = RoomGeometry.rgb(0xB9C5CA)
@@ -602,18 +625,65 @@ internal class MeshBuilder {
         }
     }
 
-    /** Open tube, used for a real drum cavity without front/back caps. */
-    fun tube(x: Float, y: Float, z: Float, radius: Float, depth: Float, color: FloatArray, segments: Int = 40) {
-        val base = positions.size / 3
+    fun drumInterior(radius: Float) {
+        val segments = 64
+        val back = .111
+        val rearRadius = radius - .009
+        val wallRadius = radius - .006
+        // The back plate and rounded corner share the same depth and circle.
+        // Normals then turn progressively from the rear face onto the curved wall.
+        val points = listOf(rearRadius.toDouble() to back, wallRadius - .0016 to .113, wallRadius.toDouble() to .116,
+            wallRadius.toDouble() to .301, wallRadius - .0008 to .309, wallRadius - .003 to .314)
+        val slopes = listOf(0.0, .65, Math.PI / 2, Math.PI / 2, Math.PI / 2 + .30, Math.PI / 2 + .60)
+        val color = listOf(0xA5AFB6, 0xA8B2B8, 0xAAB5BB, 0xB2BDC3, 0xB6C1C7, 0xBAC4CA).map(RoomGeometry::rgb)
+        val firstRing = positions.size / 3
+        for ((ring, profile) in points.withIndex()) {
+            val (r, depth) = profile
+            val slope = slopes[ring]
+            for (i in 0..segments) {
+                val angle = i % segments * Math.PI * 2 / segments
+                val ca = cos(angle); val sa = sin(angle)
+                vertex(Vec3(ca * r, .53 + sa * r, depth), Vec3(-ca * sin(slope), -sa * sin(slope), cos(slope)), color[ring],
+                    96f * i / segments, ((depth - back) * 79).toFloat())
+                if (ring > 0 && i < segments) {
+                    val current = firstRing + ring * (segments + 1) + i
+                    val previous = current - segments - 1
+                    indices.addAll(listOf(previous, current, current + 1, previous, current + 1, previous + 1))
+                }
+            }
+        }
+        val rear = positions.size / 3
+        val forward = Vec3(0.0, 0.0, 1.0)
+        val backColor = color.first()
+        vertex(Vec3(0.0, .53, back), forward, backColor, 0f, 0f)
         for (i in 0 until segments) {
-            val a = i * Math.PI * 2 / segments
-            val dx = cos(a); val dy = sin(a)
-            val normal = Vec3(-dx, -dy, 0.0)
-            vertex(Vec3(x + dx * radius, y + dy * radius, z - depth / 2.0), normal, color)
-            vertex(Vec3(x + dx * radius, y + dy * radius, z + depth / 2.0), normal, color)
-            val current = base + i * 2
-            val next = base + (i + 1) % segments * 2
-            indices.addAll(listOf(current, current + 1, next + 1, current, next + 1, next))
+            val angle = i * Math.PI * 2 / segments
+            val x = cos(angle) * (wallRadius + .001); val y = sin(angle) * (wallRadius + .001)
+            vertex(Vec3(x, .53 + y, back), forward, backColor, (82 * x).toFloat(), (82 * y).toFloat())
+            indices.addAll(listOf(rear, rear + i + 1, rear + (i + 1) % segments + 1))
+        }
+    }
+
+    fun glassDome(x: Float, radius: Float) {
+        val color = RoomGeometry.rgb(0xA9C4D0)
+        val segments = 32
+        val bands = 5
+        val sag = .046
+        val front = .030
+        val center = vertex(Vec3(x.toDouble(), 0.0, front - sag), Vec3(0.0, 0.0, 1.0), color)
+        for (ring in 1..bands) {
+            val t = ring.toDouble() / bands
+            val r = radius * t
+            for (i in 0 until segments) {
+                val angle = i * Math.PI * 2 / segments
+                val dx = cos(angle); val dy = sin(angle)
+                val tilt = -2 * sag * t / radius
+                val next = center + 1 + (ring - 1) * segments + (i + 1) % segments
+                val current = vertex(Vec3(x + dx * r, dy * r, front - sag * (1 - t * t)),
+                    Vec3(dx * tilt, dy * tilt, 1.0).normalized(), color)
+                if (ring == 1) indices.addAll(listOf(center, current, next))
+                else indices.addAll(listOf(current - segments, current, next, current - segments, next, next - segments))
+            }
         }
     }
 
@@ -750,10 +820,11 @@ internal class MeshBuilder {
             val point = slot.point(mesh.positions[offset], mesh.positions[offset + 1], mesh.positions[offset + 2])
             val nx = mesh.normals[offset]; val ny = mesh.normals[offset + 1]; val nz = mesh.normals[offset + 2]
             vertex(point, Vec3((nx * cos(slot.yaw) + nz * sin(slot.yaw)).toDouble(), ny.toDouble(),
-                (-nx * sin(slot.yaw) + nz * cos(slot.yaw)).toDouble()), mesh.colors.copyOfRange(index * 4, index * 4 + 4))
+                (-nx * sin(slot.yaw) + nz * cos(slot.yaw)).toDouble()), mesh.colors.copyOfRange(index * 4, index * 4 + 4),
+                mesh.uv?.get(index * 2) ?: 0f, mesh.uv?.get(index * 2 + 1) ?: 0f)
         }
         mesh.indices.forEach { indices.add(base + it) }
     }
 
-    fun build() = MeshData(positions.toFloatArray(),normals.toFloatArray(),colors.toFloatArray(),indices.toIntArray())
+    fun build() = MeshData(positions.toFloatArray(), normals.toFloatArray(), colors.toFloatArray(), indices.toIntArray(), uvs?.toFloatArray())
 }

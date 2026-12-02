@@ -79,6 +79,7 @@ class RoomGeometryTest {
             RoomLayout.slots.map { RoomGeometry.status(it, RoomMachineState.UNKNOWN) } +
             RoomLayout.slots.indices.map(RoomGeometry::garments) +
             RoomLayout.slots.map(RoomGeometry::door) + RoomLayout.slots.map { RoomGeometry.queueBuckets(it, 3) } +
+            RoomLayout.slots.map(RoomGeometry::doorGlass) +
             RoomLayout.slots.filterNot { it.dryer }.map(RoomGeometry::water) +
             (0..3).map(RoomGeometry::windowSash) + RoomGeometry.faucetWater()
         val totalVertices = meshes.sumOf { it.vertexCount }
@@ -87,6 +88,7 @@ class RoomGeometryTest {
             assertTrue(mesh.vertexCount > 0)
             assertEquals(mesh.vertexCount * 3, mesh.normals.size)
             assertEquals(mesh.vertexCount * 4, mesh.colors.size)
+            mesh.uv?.let { assertEquals(mesh.vertexCount * 2, it.size); assertTrue(it.all(Float::isFinite)) }
             assertEquals(0, mesh.indices.size % 3)
             assertTrue(mesh.positions.all(Float::isFinite))
             assertTrue(mesh.normals.all(Float::isFinite))
@@ -192,7 +194,7 @@ class RoomGeometryTest {
             assertTrue("Every physical slot needs an opaque readable number", labelPoints.isNotEmpty())
             assertTrue(labelPoints.all { it[0] in -.30f..-.12f && it[2] > .381f })
             val machineMeshes = RoomGeometry.machineBodies(listOf(slot))
-            assertEquals(setOf(RoomMaterial.ENAMEL, RoomMaterial.METAL), machineMeshes.keys)
+            assertEquals(setOf(RoomMaterial.ENAMEL, RoomMaterial.METAL, RoomMaterial.DRUM, RoomMaterial.STEEL), machineMeshes.keys)
             val batch = machineMeshes.getValue(RoomMaterial.ENAMEL)
             val worldInk = (0 until batch.vertexCount).filter { batch.colors.slice(it * 4 until it * 4 + 4) == ink }
             assertEquals(labelPoints.size, worldInk.size)
@@ -213,6 +215,27 @@ class RoomGeometryTest {
             val edge = firstSurface(meshes, Ray(Vec3(radius - .007, .53, .28), Vec3(0.0, 0.0, -1.0)))
             assertEquals("The edge must hit the metal drum back rather than the outer cabinet", .169, edge, .005)
         }
+    }
+
+    @Test fun perforationsUseSurfaceCoordinatesWithNoAdditionalHoleGeometry() {
+        val bodies = RoomGeometry.machineBodies(listOf(RoomSlot("washer", 0f, 0f)))
+        val drum = bodies.getValue(RoomMaterial.DRUM)
+        val uv = requireNotNull(drum.uv)
+        assertTrue(drum.vertexCount < 500)
+        assertTrue(uv.asSequence().filterIndexed { index, _ -> index % 2 == 0 }.max() >= 90f)
+        val normals = drum.normals.toList().chunked(3)
+        assertTrue(normals.any { abs(it[0]) > .4f && it[2] in .2f.. .9f })
+        assertTrue(normals.all { normal -> normal.sumOf { (it * it).toDouble() } in .99..1.01 })
+        val facing = RoomGeometry.machineBodies(listOf(RoomLayout.slots.first { !it.dryer })).getValue(RoomMaterial.DRUM)
+        assertTrue(requireNotNull(facing.uv).contentEquals(uv))
+    }
+
+    @Test fun doorGlassOccupiesOneRecessedLayerAndLeavesGarmentClearance() {
+        val cameraRay = Ray(Vec3(.205 * .95, 0.0, 1.0), Vec3(0.0, 0.0, -1.0))
+        val glass = RoomGeometry.doorGlass(RoomSlot("washer", 0f, 0f))
+        assertEquals(1.016, firstSurface(listOf(glass), cameraRay), .001)
+        assertTrue(glass.vertexCount < 200)
+        assertTrue(glass.positions.asSequence().filterIndexed { index, _ -> index % 3 == 2 }.all { it in -.017f.. .031f })
     }
 
     private fun firstSurface(meshes: Collection<MeshData>, ray: Ray): Double {

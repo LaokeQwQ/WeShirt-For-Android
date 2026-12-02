@@ -1,0 +1,25 @@
+material {
+    name : "room-drum",
+    shadingModel : lit,
+    requires : [ color, uv0 ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 uv = getUV0();
+        float brush = 0.025 * sin(uv.y * 15.0) + 0.021 * sin(uv.y * 39.0);
+        uv.x += mod(floor(uv.y), 2.0) * 0.5;
+        float distanceFromCenter = length(fract(uv) - 0.5);
+        // Fade perforations smaller than one pixel to their area-weighted tone.
+        // Different viewing distances must not produce a moving moiré pattern.
+        float pixel = max(length(fwidth(getUV0())), 0.012);
+        float hole = 1.0 - smoothstep(0.16 - min(pixel, 0.10), 0.16 + min(pixel, 0.10), distanceFromCenter);
+        float shoulder = 1.0 - smoothstep(0.22, 0.28, distanceFromCenter);
+        float resolve = 1.0 - smoothstep(0.25, 0.92, pixel);
+        float surface = mix(0.94, 1.0 + brush + 0.12 * shoulder - 0.66 * hole, resolve);
+        material.baseColor = vec4(getColor().rgb * surface, 1.0);
+        material.roughness = 0.52 + 0.14 * hole * resolve;
+        material.metallic = 0.52;
+    }
+}
