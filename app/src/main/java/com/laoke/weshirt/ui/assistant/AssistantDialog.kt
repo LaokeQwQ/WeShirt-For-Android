@@ -5,8 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
@@ -14,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -30,38 +27,21 @@ import org.json.JSONObject
 
 private data class AssistantConfirmation(val title: String, val message: String, val execute: () -> Unit)
 
-@Composable fun AssistantDialog(state: AppState, vm: AppViewModel, initialSkill: String? = null, close: () -> Unit) {
-    if (!state.authReady) {
-        UserFeatureDialog("洗衣助手", close) { SessionRestoringPanel(state) { vm.refresh() } }
-        return
-    }
-    key(state.endpoint, state.profile?.id, state.building) { AssistantFeature(state, vm, initialSkill, false, close) }
-}
-
 @Composable fun AssistantScreen(state: AppState, vm: AppViewModel, login: () -> Unit) {
     if (!state.authReady) { SessionRestoringPanel(state) { vm.refresh() }; return }
     if (state.profile == null) {
-        EmptyPanel("洗衣助手", "登录后可询问空闲机器、洗衣建议，管理自己的记忆与提示词。", Icons.Outlined.AutoAwesome, "钉钉登录", login)
+        EmptyPanel("洗衣助手", "登录后可询问空闲机器、洗衣建议，或查看自己的洗衣记录。", Icons.Outlined.AutoAwesome, "钉钉登录", login)
         return
     }
     if (state.access.optJSONObject("permissions")?.optJSONObject("assistant")?.optBoolean("view", true) == false) {
         EmptyPanel("助手暂不可用", "当前账号没有助手查看权限，请联系管理员。", Icons.Outlined.AutoAwesome)
         return
     }
-    key(state.endpoint, state.profile.id, state.building) { AssistantFeature(state, vm, null, true, {}) }
+    key(state.endpoint, state.profile.id, state.building) { AssistantConversation(state, vm) }
 }
 
-@Composable private fun AssistantFrame(
-    embedded: Boolean, close: () -> Unit, actions: @Composable RowScope.() -> Unit,
-    content: @Composable (PaddingValues) -> Unit,
-) {
-    if (!embedded) UserFeatureDialog("洗衣助手", close, actions = actions, content = content)
-    else Box(Modifier.fillMaxSize().testTag("assistant-page")) { content(PaddingValues()) }
-}
-
-@Composable private fun AssistantFeature(state: AppState, vm: AppViewModel, initialSkill: String?, embedded: Boolean, close: () -> Unit) {
+@Composable private fun AssistantConversation(state: AppState, vm: AppViewModel) {
     val session = rememberUserFeatureSession(state, vm)
-    val context = LocalContext.current
     val focus = LocalFocusManager.current
     val snapshot = state.assistant.takeIf { it.scope?.origin == state.endpoint && it.scope?.userId == state.profile?.id } ?: AssistantSnapshot()
     val panels = snapshot.panels
@@ -69,20 +49,9 @@ private data class AssistantConfirmation(val title: String, val message: String,
     var conversationId by remember(session) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var messages by remember(session) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var historyOpen by remember(session) { mutableStateOf(false) }
-    var skills by remember(session) { mutableStateOf(panels["skills"]?.data?.optJSONArray("skills")?.objects().orEmpty()) }
-    var preferences by remember(session) { mutableStateOf(panels["preferences"]?.data) }
     var contextInfo by remember(session) { mutableStateOf<JSONObject?>(null) }
-    var memory by remember(session) { mutableStateOf(panels["memory"]?.data) }
-    var tab by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf(0) }
     var input by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf("") }
     var photo by remember(session) { mutableStateOf<AssistantPhoto?>(null) }
-    var note by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf(panels["memory"]?.data?.str("note").orEmpty()) }
-    var noteDirty by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf(false) }
-    var title by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf("") }
-    var description by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf("") }
-    var prompt by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf("") }
-    var importLink by rememberSaveable(state.endpoint, state.profile?.id) { mutableStateOf("") }
-    var shared by remember(session) { mutableStateOf<Pair<String, String>?>(null) }
     var confirmation by remember(session) { mutableStateOf<AssistantConfirmation?>(null) }
     var streaming by remember(session) { mutableStateOf(false) }
     var draftQuestion by remember(session) { mutableStateOf<String?>(null) }
@@ -98,7 +67,6 @@ private data class AssistantConfirmation(val title: String, val message: String,
     val canSend = canChat && (usage?.optInt("minuteRemaining", 1) ?: 0) > 0 &&
         (input.isNotBlank() || photo != null) && input.length <= 1000 && !session.busy
     val conversationScroll = rememberLazyListState()
-    val featureScroll = key(tab) { rememberLazyListState() }
     val historyPanelNames = setOf("history")
 
     fun load() { vm.preloadAssistant(force = true, names = AssistantPreloader.OPEN_PANELS) }
@@ -106,41 +74,15 @@ private data class AssistantConfirmation(val title: String, val message: String,
         vm.invalidateAssistant(historyPanelNames)
         if (historyOpen) vm.preloadAssistant(force = true, names = historyPanelNames)
     }
-    fun updated(vararg names: String, acceptLocal: Boolean = true) {
-        val keys = names.toSet()
-        if (acceptLocal) keys.forEach { name ->
-            val confirmed = when (name) {
-                "status" -> status
-                "skills" -> JSONObject().put("skills", org.json.JSONArray(skills))
-                "memory" -> memory
-                "preferences" -> preferences
-                else -> null
-            }
-            confirmed?.let { vm.acceptAssistantPanel(name, it) }
-        }
-        vm.invalidateAssistant(keys)
-        vm.preloadAssistant(force = true, names = keys)
+    fun refreshStatus(acceptLocal: Boolean = true) {
+        if (acceptLocal) status?.let { vm.acceptAssistantPanel("status", it) }
+        vm.invalidateAssistant(AssistantPreloader.OPEN_PANELS)
+        load()
     }
-    // Each response becomes visible independently. Optional metadata never
-    // holds the conversation behind a single session-wide busy flag.
-    LaunchedEffect(session, panels["status"]) { panels["status"]?.takeIf { !it.loading && it.error == null }?.data?.let { status = it } }
-    LaunchedEffect(session, panels["skills"]) { panels["skills"]?.takeIf { !it.loading && it.error == null }?.data?.let { skills = it.optJSONArray("skills")?.objects().orEmpty() } }
-    LaunchedEffect(session, panels["preferences"]) { panels["preferences"]?.takeIf { !it.loading && it.error == null }?.data?.let { preferences = it } }
-    LaunchedEffect(session, panels["memory"]) { panels["memory"]?.takeIf { !it.loading && it.error == null }?.data?.let { memory = it; if (!noteDirty) note = it.str("note") } }
-    fun updateMemory(body: JSONObject, savedNote: Boolean = false) { session.run {
-        val data = request("/api/assistant/memory", "PATCH", body)
-        memory = data
-        if (savedNote) { note = data.str("note"); noteDirty = false }
-        updated("memory")
-    } }
+    LaunchedEffect(session, panels["status"]) {
+        panels["status"]?.takeIf { !it.loading && it.error == null }?.data?.let { status = it }
+    }
     LaunchedEffect(session) { vm.preloadAssistant() }
-    LaunchedEffect(session, initialSkill) {
-        if (!initialSkill.isNullOrBlank()) {
-            val incoming = ShareLinks.ticket(initialSkill, "skill")
-            if (incoming == null) session.error = "Skill 分享链接格式不正确，请重新获取"
-            else { importLink = incoming; tab = 1 }
-        }
-    }
     // The per-minute allowance can recover while this screen stays open; daily exhaustion does not poll.
     LaunchedEffect(session, usage?.optInt("minuteRemaining", 1), usage?.optInt("dailyRemaining", 0)) {
         if ((usage?.optInt("dailyRemaining") ?: 0) > 0 && usage?.optInt("minuteRemaining", 1) == 0) {
@@ -176,7 +118,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 status = JSONObject(status?.toString() ?: "{}").put("usage", data.optJSONObject("usage"))
                 draftQuestion = null; draftReply = ""; streamInterrupted = false
                 refreshOpenHistory()
-                updated("status")
+                refreshStatus()
                 if (input.trim() == submitted) input = ""
                 if (photo === attached) photo = null
             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
@@ -185,7 +127,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                     draftQuestion = null
                     draftReply = ""
                     safetyNotice = failure.message
-                    updated("status", acceptLocal = false)
+                    refreshStatus(acceptLocal = false)
                     return@run
                 }
                 draftReply = partial.toString()
@@ -193,194 +135,79 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 if (!streamInterrupted) draftQuestion = null
                 // An interrupted provider response may have saved history; refresh only when the user has it open.
                 refreshOpenHistory()
-                updated("status", acceptLocal = false)
+                refreshStatus(acceptLocal = false)
                 throw failure
             } finally { streaming = false }
         }
     }
 
-    LaunchedEffect(tab, draftQuestion, messages.size) {
-        if (tab == 0 && (draftQuestion != null || messages.isNotEmpty())) {
+    LaunchedEffect(draftQuestion, messages.size) {
+        if (draftQuestion != null || messages.isNotEmpty()) {
             withFrameNanos { }
             val last = conversationScroll.layoutInfo.totalItemsCount - 1
             if (last >= 0) conversationScroll.scrollToItem(last)
         }
     }
 
-    val headerActions: @Composable RowScope.() -> Unit = {
-        IconButton(onClick = {
-            historyOpen = true
-            vm.preloadAssistant(force = true, names = historyPanelNames)
-        }, modifier = Modifier.testTag("assistant-open-history")) { Icon(Icons.Outlined.History, "查看聊天记录") }
-        IconButton(onClick = ::load, enabled = !session.busy) { Icon(Icons.Outlined.Refresh, "刷新助手资料") }
-    }
-    AssistantFrame(embedded, close, actions = headerActions) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(end = if (embedded) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("对话", "技能与分享", "个人记忆", "只读 MCP", "提示词").forEachIndexed { index, label ->
-                        FilterChip(selected = tab == index, onClick = { tab = index },
-                            modifier = Modifier.testTag("assistant-tab:$index"), label = { Text(label) })
-                    }
-                }
-                if (embedded) headerActions()
+    Column(Modifier.fillMaxSize().imePadding().testTag("assistant-page")) {
+        Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
+            IconButton(onClick = {
+                historyOpen = true
+                vm.preloadAssistant(force = true, names = historyPanelNames)
+            }, modifier = Modifier.testTag("assistant-open-history")) { Icon(Icons.Outlined.History, "查看聊天记录") }
+            IconButton(onClick = ::load, enabled = !session.busy) { Icon(Icons.Outlined.Refresh, "刷新助手状态") }
+        }
+        val welcome = messages.isEmpty() && draftQuestion == null
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("assistant-conversation"),
+            state = conversationScroll,
+            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val statusPanel = panels["status"]
+            if (statusPanel?.loading == true || statusPanel?.error != null) item {
+                AssistantPanelFeedback("status", statusPanel, "助手状态") { vm.preloadAssistant(force = true, names = setOf("status")) }
             }
-            val welcome = tab == 0 && messages.isEmpty() && draftQuestion == null
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("assistant-conversation"),
-                state = if (tab == 0) conversationScroll else featureScroll,
-                contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (tab != 0 && session.error != null) item { FeatureError(session) }
-                val statusPanel = panels["status"]
-                if (statusPanel?.loading == true || statusPanel?.error != null) item {
-                    AssistantPanelFeedback("status", statusPanel, "助手状态") { vm.preloadAssistant(force = true, names = setOf("status")) }
+            status?.let { info -> item {
+                val statusMessage = when {
+                    !info.optBoolean("ready") -> "AI 助手尚未开放，管理员完成模型配置后即可提问。"
+                    info.str("dormBuilding").isBlank() -> "请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。"
+                    (usage?.optInt("dailyRemaining") ?: 0) <= 0 -> "今日额度已用完，明天再来。"
+                    usage?.optInt("minuteRemaining", 1) == 0 -> "提问较频繁，请稍等一分钟后重试。"
+                    else -> "今日剩余 ${usage?.optInt("dailyRemaining")} / ${usage?.optInt("dailyLimit")} 次"
                 }
-                status?.let { info -> item {
-                    val statusMessage = when {
-                        !info.optBoolean("ready") -> "AI 助手尚未开放，管理员完成模型配置后即可提问。"
-                        info.str("dormBuilding").isBlank() -> "请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。"
-                        (usage?.optInt("dailyRemaining") ?: 0) <= 0 -> "今日额度已用完，明天再来。"
-                        usage?.optInt("minuteRemaining", 1) == 0 -> "提问较频繁，请稍等一分钟后重试。"
-                        else -> "今日剩余 ${usage?.optInt("dailyRemaining")} / ${usage?.optInt("dailyLimit")} 次"
-                    }
-                    Text(statusMessage, Modifier.testTag("assistant-status-card"),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } }
-                when (tab) {
-                    0 -> {
-                        if(contextInfo?.optBoolean("compressed")==true)item{Text("较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",style=MaterialTheme.typography.bodySmall)}
-                        if (welcome) item("assistant-welcome") {
-                            AssistantWelcome(state.profile?.nick, Modifier.fillParentMaxHeight(.78f))
-                        }
-                        itemsIndexed(messages) { index, message ->
-                            val mine = message.str("role") == "user"
-                            AssistantMessage(mine, message.str("content"), Modifier.testTag("assistant-message:$index"))
-                        }
-                        draftQuestion?.let { question ->
-                            item("stream-question") { AssistantMessage(true, question) }
-                            item("stream-answer") {
-                                AssistantMessage(false, draftReply.ifBlank { if (streaming) "正在思考…" else "本次回答未完成" },
-                                    Modifier.testTag("assistant-stream-answer")) {
-                                    if (streamInterrupted) Text("回答已中断，可打开聊天记录查看是否保存。",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (streaming) TextButton(onClick = {
-                                        session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
-                                        refreshOpenHistory()
-                                        updated("status", acceptLocal = false)
-                                    }, modifier = Modifier.testTag("assistant-stop-stream")) { Text("停止生成") }
-                                }
-                            }
-                        }
-                    }
-                    1 -> {
-                        item { AssistantPanelFeedback("skills", panels["skills"], "技能与分享") { vm.preloadAssistant(force = true, names = setOf("skills")) } }
-                        item { Text("Skill 是可复用的提问模板，分享内容不包含聊天、个人记忆或登录凭证。", style = MaterialTheme.typography.bodySmall) }
-                        items(skills, key = { it.str("id") }) { skill ->
-                            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(skill.str("title"), style = MaterialTheme.typography.titleMedium)
-                                Text(if (skill.optBoolean("builtin")) "内置模板" else "自定义模板", style = MaterialTheme.typography.labelSmall)
-                                if (skill.str("description").isNotBlank()) Text(skill.str("description"))
-                                Text(skill.str("prompt"), style = MaterialTheme.typography.bodySmall)
-                                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(onClick = { copyFeatureText(context, skill.str("prompt")); vm.message("模板已复制") }) { Text("复制") }
-                                    TextButton(enabled = !session.busy, onClick = { title = skill.str("title"); description = skill.str("description"); prompt = skill.str("prompt") }) { Text("创建副本") }
-                                    TextButton(enabled = !session.busy, onClick = { session.run {
-                                        val data = request("/api/assistant/skills/${vm.api.encoded(skill.str("id"))}/share", "POST", JSONObject())
-                                        shared = skill.str("title") to ShareLinks.skill(state.endpoint, data.str("ticket"))
-                                    } }) { Text("分享") }
-                                    if (!skill.optBoolean("builtin")) TextButton(enabled = !session.busy, onClick = {
-                                        confirmation = AssistantConfirmation("删除这个 Skill？", skill.str("title")) {
-                                            session.run {
-                                                request("/api/assistant/skills/${vm.api.encoded(skill.str("id"))}", "DELETE")
-                                                skills = skills.filterNot { it.str("id") == skill.str("id") }
-                                                updated("skills")
-                                            }
-                                        }
-                                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                                }
-                            } }
-                        }
-                        item { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("新建 Skill", style = MaterialTheme.typography.titleMedium)
-                            OutlinedTextField(title, { title = it.take(40) }, label = { Text("标题（1–40 字）") }, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(description, { description = it.take(120) }, label = { Text("说明（选填）") }, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(prompt, { prompt = it.take(1500) }, label = { Text("提问模板（1–1500 字）") }, minLines = 3, maxLines = 8, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
-                            Button(enabled = !session.busy && title.isNotBlank() && prompt.isNotBlank(), onClick = {
-                                val body = JSONObject().put("title", title.trim()).put("description", description.trim()).put("prompt", prompt.trim())
-                                session.run {
-                                    val created = request("/api/assistant/skills", "POST", body).optJSONObject("skill") ?: throw IllegalStateException("模板保存结果不完整，请刷新确认")
-                                    skills = skills + created
-                                    updated("skills")
-                                    title = ""; description = ""; prompt = ""; vm.message("Skill 已保存")
-                                }
-                            }) { Text("保存模板") }
-                            HorizontalDivider()
-                            Text("导入分享的 Skill", style = MaterialTheme.typography.titleMedium)
-                            OutlinedTextField(importLink, { importLink = it.take(12_000) }, label = { Text("分享链接或分享码") }, maxLines = 4, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
-                            Button(enabled = !session.busy && importLink.isNotBlank(), onClick = {
-                                val ticket = ShareLinks.ticket(importLink, "skill")
-                                if (ticket == null) session.error = "分享链接格式不正确，请粘贴完整的 Skill 链接"
-                                else session.run {
-                                    val created = request("/api/assistant/skills/import", "POST", JSONObject().put("ticket", ticket)).optJSONObject("skill") ?: throw IllegalStateException("导入结果不完整，请刷新确认")
-                                    skills = skills + created; updated("skills"); importLink = ""; vm.message("已导入你的 Skill 副本")
-                                }
-                            }) { Text("导入副本") }
-                        } }
-                    }
-                    2 -> {
-                        item { AssistantPanelFeedback("memory", panels["memory"], "个人记忆") { vm.preloadAssistant(force = true, names = setOf("memory")) } }
-                        item {
-                            val currentMemory = memory
-                            if (currentMemory == null) {
-                                if (panels["memory"]?.loading != true && panels["memory"]?.error == null) Text("个人记忆尚未读取。")
-                            }
-                            else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("使用个人记忆", style = MaterialTheme.typography.titleMedium)
-                                    Switch(currentMemory.optBoolean("enabled"), { updateMemory(JSONObject().put("enabled", it)) }, enabled = !session.busy)
-                                }
-                                Text("开启后会使用你的备注及近期登记习惯回答；关闭后保留资料，但不会用于回答。", style = MaterialTheme.typography.bodySmall)
-                                val habits = currentMemory.optJSONObject("habits")
-                                val hours = habits?.optJSONArray("commonHours")
-                                Text(if (currentMemory.optBoolean("enabled") && (habits?.optInt("count") ?: 0) > 0)
-                                    "常用时段（北京时间）：${(0 until (hours?.length() ?: 0)).joinToString("、") { String.format(java.util.Locale.ROOT, "%02d:00", hours!!.optInt(it)) }}，来自近 14 天的 ${habits?.optInt("count")} 次登记。"
-                                else "登记记录积累后，会显示你的常用洗衣时段。")
-                                OutlinedTextField(note, { note = it.take(500); noteDirty = true }, label = { Text("希望助手记住（选填）") }, minLines = 3, maxLines = 8, enabled = !session.busy, supportingText = { Text("${note.length}/500") }, modifier = Modifier.fillMaxWidth())
-                                Button(enabled = !session.busy, onClick = { updateMemory(JSONObject().put("note", note), true) }) { Text("保存备注") }
-                                OutlinedButton(enabled = !session.busy, onClick = {
-                                    confirmation = AssistantConfirmation("清空并关闭个人记忆？", "将删除备注并关闭记忆。以后重新开启时，仅从清空之后的新登记生成习惯。") {
-                                        session.run { memory = request("/api/assistant/memory", "DELETE"); note = ""; noteDirty = false; updated("memory") }
-                                    }
-                                }) { Text("清空并关闭记忆", color = MaterialTheme.colorScheme.error) }
-                            }
-                        }
-                    }
-                    4 -> item {
-                        AssistantPanelFeedback("preferences", panels["preferences"], "提示词") { vm.preloadAssistant(force = true, names = setOf("preferences")) }
-                        preferences?.let { current -> AssistantPromptEditor(current,session.busy,save={body->session.run{preferences=request("/api/assistant/preferences","PATCH",body);updated("preferences");vm.message("已保存并使用此提示词")}},reset={confirmation=AssistantConfirmation("恢复平台默认提示词？","将删除当前账号的自定义模板，可重新编辑。") {session.run{preferences=request("/api/assistant/preferences","PATCH",JSONObject().put("reset",true));updated("preferences")}}}) }
-                    }
-                    3 -> item {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("个人只读 MCP", style = MaterialTheme.typography.titleMedium)
-                            Text("支持 JSON-RPC HTTP，可读取当前楼栋机器状态和本人的洗衣记录。")
-                            Text(state.endpoint.trimEnd('/') + "/api/mcp")
-                            Text("外部客户端需自行配置个人 Bearer 登录凭证。应用不会复制或分享你的登录凭证。", style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = { copyFeatureText(context, state.endpoint.trimEnd('/') + "/api/mcp"); vm.message("MCP 地址已复制") }) { Text("仅复制接口地址") }
-                        }
+                Text(statusMessage, Modifier.testTag("assistant-status-card"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } }
+            if(contextInfo?.optBoolean("compressed")==true)item{Text("较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",style=MaterialTheme.typography.bodySmall)}
+            if (welcome) item("assistant-welcome") {
+                AssistantWelcome(state.profile?.nick, Modifier.fillParentMaxHeight(.78f))
+            }
+            itemsIndexed(messages) { index, message ->
+                val mine = message.str("role") == "user"
+                AssistantMessage(mine, message.str("content"), Modifier.testTag("assistant-message:$index"))
+            }
+            draftQuestion?.let { question ->
+                item("stream-question") { AssistantMessage(true, question) }
+                item("stream-answer") {
+                    AssistantMessage(false, draftReply.ifBlank { if (streaming) "正在思考…" else "本次回答未完成" },
+                        Modifier.testTag("assistant-stream-answer")) {
+                        if (streamInterrupted) Text("回答已中断，可打开聊天记录查看是否保存。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (streaming) TextButton(onClick = {
+                            session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
+                            refreshOpenHistory()
+                            refreshStatus(acceptLocal = false)
+                        }, modifier = Modifier.testTag("assistant-stop-stream")) { Text("停止生成") }
                     }
                 }
             }
-            if (tab == 0) AssistantComposer(
-                input = input, onInput = { input = it }, photo = photo, onPhoto = { photo = it },
-                deepThinkingAvailable = status?.optBoolean("deepThinkingAvailable") == true,
-                deepThink = deepThink, onDeepThink = { deepThink = !deepThink },
-                canSend = canSend, streaming = streaming, onSend = ::send,
-                safetyNotice = safetyNotice ?: "助手暂时停用，请在审核限制到期后刷新。".takeIf { suspended },
-                session = session, conversationId = conversationId,
-            )
         }
-        }
+        AssistantComposer(
+            input = input, onInput = { input = it }, photo = photo, onPhoto = { photo = it },
+            deepThinkingAvailable = status?.optBoolean("deepThinkingAvailable") == true,
+            deepThink = deepThink, onDeepThink = { deepThink = !deepThink },
+            canSend = canSend, streaming = streaming, onSend = ::send,
+            safetyNotice = safetyNotice ?: "助手暂时停用，请在审核限制到期后刷新。".takeIf { suspended },
+            session = session, conversationId = conversationId,
+        )
     }
     if (historyOpen) UserFeatureDialog("聊天记录", { historyOpen = false }) { padding ->
         val history = panels["history"]
@@ -411,7 +238,6 @@ private data class AssistantConfirmation(val title: String, val message: String,
             }
         }
     }
-    shared?.let { ShareCodeDialog(it.first, it.second, "仅包含 Skill 模板，7 天内可导入，不包含聊天或个人记忆。") { shared = null } }
     confirmation?.let { ask -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(ask.title) }, text = { Text(ask.message) }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } }, confirmButton = { TextButton(enabled = !session.busy, onClick = { confirmation = null; ask.execute() }) { Text("确认") } }) }
 }
 

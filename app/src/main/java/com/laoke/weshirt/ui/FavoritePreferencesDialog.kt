@@ -1,11 +1,19 @@
 package com.laoke.weshirt.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
@@ -26,7 +34,12 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
         var machines by remember { mutableStateOf(emptyList<JSONObject>()) }
         var windows by remember { mutableStateOf(emptyList<ReminderWindow>()) }
         var saved by remember { mutableStateOf(false) }
+        val dayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
         fun current() = vm.state.value.let { it.endpoint + "|" + it.profile?.id == account && it.profile != null }
+        fun editWindow(index: Int, update: (ReminderWindow) -> ReminderWindow) {
+            windows = windows.mapIndexed { i, window -> if (i == index) update(window) else window }
+            saved = false
+        }
         LaunchedEffect(account) {
             try {
                 val response = vm.api.call("/api/user/laundry-preferences")
@@ -45,22 +58,53 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
             Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("在常洗时间段发现收藏机器空闲时，每半小时提醒一次，最多三次；登记洗衣后停止。", style = MaterialTheme.typography.bodySmall)
                 if (!loaded && error == null) Text("正在读取偏好…")
-                machines.filter { it.str("id") in favorites }.forEach { machine -> Row {
-                    Text(machine.str("displayName", machine.str("name")), Modifier.weight(1f))
-                    TextButton(enabled = !state.busy, onClick = { favorites = favorites - machine.str("id"); if (favorites.isEmpty()) enabled = false; saved = false }) { Text("移除") }
-                } }
-                if (favorites.isEmpty()) Text("先在洗衣房收藏常用机器")
-                Row { Text("空闲提醒", Modifier.weight(1f)); Switch(enabled, { enabled = it; saved = false }, enabled = loaded && !state.busy) }
-                windows.forEachIndexed { index, window -> OutlinedCard { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row { Text("时段 ${index + 1}", Modifier.weight(1f)); TextButton(onClick = { windows = windows.filterIndexed { i, _ -> i != index }; saved = false }, enabled = !state.busy) { Text("删除") } }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(window.start, { v -> windows = windows.mapIndexed { i, w -> if (i == index) w.copy(start = v.take(5)) else w }; saved = false }, label = { Text("开始 HH:mm") }, modifier = Modifier.weight(1f), enabled = !state.busy, singleLine = true)
-                        OutlinedTextField(window.end, { v -> windows = windows.mapIndexed { i, w -> if (i == index) w.copy(end = v.take(5)) else w }; saved = false }, label = { Text("结束 HH:mm") }, modifier = Modifier.weight(1f), enabled = !state.busy, singleLine = true)
+                if (loaded) {
+                    Text("常用机器", style = MaterialTheme.typography.titleSmall)
+                    if (favorites.isEmpty()) Text("先在洗衣房收藏常用机器")
+                    val names = machines.associate { it.str("id") to it.str("displayName", it.str("name")) }
+                    favorites.forEach { id ->
+                        val name = names[id]?.takeIf(String::isNotBlank) ?: "机器 $id"
+                        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                TextButton(enabled = !state.busy, onClick = {
+                                    favorites = favorites - id
+                                    if (favorites.isEmpty()) enabled = false
+                                    saved = false
+                                }) { Text("移除") }
+                            }
+                        }
                     }
-                    Text("星期（按开始时间所在日，支持跨午夜）", style = MaterialTheme.typography.bodySmall)
-                    (1..7).toList().chunked(4).forEach { days -> Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { days.forEach { day ->
-                        FilterChip(day in window.days, { windows = windows.mapIndexed { i, w -> if (i == index) w.copy(days = if (day in w.days) w.days - day else w.days + day) else w }; saved = false }, label = { Text(listOf("一", "二", "三", "四", "五", "六", "日")[day - 1]) }, enabled = !state.busy)
-                    } } }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("空闲提醒", Modifier.weight(1f))
+                    Switch(enabled, { enabled = it; saved = false }, enabled = loaded && !state.busy)
+                }
+                windows.forEachIndexed { index, window -> OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("时段 ${index + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = { windows = windows.filterIndexed { i, _ -> i != index }; saved = false }, enabled = !state.busy) { Text("删除") }
+                    }
+                    BoxWithConstraints {
+                        val minWidth = 112.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                        val wide = maxWidth >= minWidth * 2 + 8.dp
+                        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReminderTimeFields(window, index, Modifier.weight(1f), !state.busy) { next -> editWindow(index) { next } }
+                        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReminderTimeFields(window, index, Modifier.fillMaxWidth(), !state.busy) { next -> editWindow(index) { next } }
+                        }
+                    }
+                    Text("按开始时间所在日选择星期，可跨午夜。", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        (1..7).forEach { day ->
+                            FilterChip(day in window.days, {
+                                editWindow(index) { it.copy(days = if (day in it.days) it.days - day else it.days + day) }
+                            }, label = { Text("周${dayLabels[day - 1]}") }, enabled = !state.busy)
+                        }
+                    }
                 } } }
                 if (windows.size < 3) TextButton(onClick = { windows = windows + ReminderWindow(); saved = false }, enabled = loaded && !state.busy) { Text("添加时间段") }
                 if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
@@ -84,4 +128,15 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
             }
         }) { Text(if (state.busy) "正在保存…" else "保存") } })
     }
+}
+
+@Composable
+private fun ReminderTimeFields(window: ReminderWindow, index: Int, modifier: Modifier, enabled: Boolean, change: (ReminderWindow) -> Unit) {
+    val keyboard = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+    OutlinedTextField(window.start, { change(window.copy(start = it.take(5))) },
+        label = { Text("开始") }, placeholder = { Text("HH:mm") },
+        modifier = modifier.testTag("favorite-time-start:$index"), enabled = enabled, singleLine = true, keyboardOptions = keyboard)
+    OutlinedTextField(window.end, { change(window.copy(end = it.take(5))) },
+        label = { Text("结束") }, placeholder = { Text("HH:mm") },
+        modifier = modifier.testTag("favorite-time-end:$index"), enabled = enabled, singleLine = true, keyboardOptions = keyboard)
 }

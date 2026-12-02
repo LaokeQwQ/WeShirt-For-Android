@@ -145,8 +145,11 @@ import kotlinx.coroutines.delay
         OverdueCollectionPrompt(state, vm, enabled = !display && selected == null && state.pendingShare == null && !buildingPicker && !backgroundSettings && !queueInbox)
         if (queueInbox && state.profile != null) com.laoke.weshirt.ui.social.QueueNoticeDialog(state, vm) { queueInbox = false }
         state.pendingShare?.takeIf { it.origin == state.endpoint }?.let { share ->
-            if (state.profile == null) AlertDialog(onDismissRequest = vm::dismissShare, title = { Text(if (share.kind == "skill") "导入洗衣助手 Skill" else "朋友邀请") }, text = { Text("登录当前服务后可以查看邀请；确认后才会添加。") }, confirmButton = { TextButton(onClick = onLogin, enabled = !state.busy) { Text("钉钉登录") } }, dismissButton = { TextButton(onClick = vm::dismissShare) { Text("取消") } })
-            else if (share.kind == "skill") com.laoke.weshirt.ui.assistant.AssistantDialog(state, vm, initialSkill = share.ticket, close = vm::dismissShare)
+            if (share.kind == "skill") AlertDialog(onDismissRequest = vm::dismissShare,
+                title = { Text("链接已停用") },
+                text = { Text("此链接来自旧版洗衣助手。你可以在助手里发起新的对话。") },
+                confirmButton = { TextButton(onClick = vm::dismissShare) { Text("知道了") } })
+            else if (state.profile == null) AlertDialog(onDismissRequest = vm::dismissShare, title = { Text("朋友邀请") }, text = { Text("登录当前服务后可以查看邀请；确认后才会添加。") }, confirmButton = { TextButton(onClick = onLogin, enabled = !state.busy) { Text("钉钉登录") } }, dismissButton = { TextButton(onClick = vm::dismissShare) { Text("取消") } })
             else com.laoke.weshirt.ui.social.SocialDialog(state, vm, close = vm::dismissShare, initialInvite = share.ticket)
         }
         state.announcements.firstOrNull()?.let { announcement -> AlertDialog(onDismissRequest = { vm.dismissAnnouncement(false) }, title = { Text(announcement.str("title", "公告")) }, text = { LazyColumn { item { NativeMarkdown(announcement.str("markdown", announcement.str("content"))) } } }, dismissButton = { TextButton(onClick = { vm.dismissAnnouncement(false) }, enabled = !state.busy) { Text("退出") } }, confirmButton = { TextButton(onClick = { vm.dismissAnnouncement(true) }, enabled = !state.busy) { Text("不再提醒并退出") } }) }

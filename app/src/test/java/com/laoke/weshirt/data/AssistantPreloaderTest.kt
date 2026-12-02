@@ -12,6 +12,13 @@ import org.junit.Test
 class AssistantPreloaderTest {
     private val account = AssistantScope("https://assistant.invalid", "user-a", 1)
 
+    @Test fun openingChatPreloadsOnlyItsStatus() = runTest {
+        val calls = mutableListOf<String>()
+        val loader = AssistantPreloader({ path -> calls.add(path); JSONObject() })
+        loader.load(account, AssistantPreloader.OPEN_PANELS, current = { true }) { _, _ -> }
+        assertEquals(listOf("/api/assistant/status"), calls)
+    }
+
     @Test fun slowStatusDoesNotHoldHistoryAndConcurrentOpenJoinsEachPanel() = runTest {
         val release = CompletableDeferred<Unit>()
         val calls = mutableMapOf<String, Int>()
