@@ -72,10 +72,22 @@ internal object RoomLayout {
         RoomSlot("2", 1.42f, .6f, yaw = (-Math.PI / 2).toFloat()),
         RoomSlot("3", 1.42f, -.45f, yaw = (-Math.PI / 2).toFloat()),
         RoomSlot("4", 1.42f, -1.5f, yaw = (-Math.PI / 2).toFloat()),
-        RoomSlot("D2", -1.42f, 2.7f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("7", -1.42f, 1.65f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("6", -1.42f, .6f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("5", -1.42f, -.45f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("D2", -1.42f, 2.40f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("7", -1.42f, 1.35f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("6", -1.42f, .30f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("5", -1.42f, -.75f, yaw = (Math.PI / 2).toFloat()),
+    )
+
+    // Measurements are estimated from the entrance photo. The dryer at the
+    // rear right is perpendicular to the row, with its front toward the door.
+    val liuyuanSlots = listOf(
+        RoomSlot("unbound:D1", -1.08f, 2.57f, "D1", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:1", -1.08f, 1.68f, "1", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:2", -1.08f, .89f, "2", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:3", -1.08f, .10f, "3", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:4", -1.08f, -.69f, "4", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:5", -1.08f, -1.48f, "5", yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("unbound:D2", .90f, -1.71f, "D2"),
     )
 
     fun isSurveyedLayout(positions: List<RoomSlot>): Boolean = positions.all { position ->
@@ -134,6 +146,15 @@ internal object RoomUtilityLayout {
     const val noticeHeight = .56f
     const val dosingCenterY = 1.52f
     const val dosingHeight = .17f
+    const val faucetWallX = -2.015f
+    const val faucetZ = 3.15f
+    val faucetLever = Vec3(faucetWallX.toDouble() + .074, 1.112, faucetZ.toDouble())
+    val faucetSpout = Vec3(faucetWallX.toDouble() + .125, 1.035, faucetZ.toDouble())
+    const val liuyuanWindowCenter = .58f
+    const val liuyuanRearWall = -2.33f
+    const val liuyuanWindowWidth = 1.24f
+    const val liuyuanWindowSill = 1.03f
+    const val liuyuanWindowTop = 2.22f
 }
 
 /** Shared geometry is merged by material. No network models or per-frame mesh allocations. */
@@ -209,11 +230,8 @@ internal object RoomGeometry {
         metal.box(-1.295f, .89f, 4.02f, .12f, .027f, .035f, rgb(0xB7BEC5))
         metal.box(-1.29f, .43f, 4.02f, .14f, .035f, .32f, rgb(0x9DA6B0))
         val spareTap = MeshBuilder().apply { spareFaucet(1.08f) }.build()
-        metal.append(spareTap, RoomSlot("spare-tap", -2.015f, 3.15f, yaw = (Math.PI / 2).toFloat()))
-        // Small corner sink and waste bin complete the same entrance facilities.
-        paint.box(-1.77f, .73f, -1.43f, .45f, .09f, .48f, rgb(0xD8DCDD))
-        metal.box(-1.89f, .91f, -1.43f, .025f, .27f, .025f, pipe)
-        metal.box(-1.82f, 1.04f, -1.43f, .17f, .025f, .025f, pipe)
+        metal.append(spareTap, RoomSlot("spare-tap", RoomUtilityLayout.faucetWallX, RoomUtilityLayout.faucetZ, yaw = (Math.PI / 2).toFloat()))
+        // Waste bin by the entrance.
         metal.cylinder(-1.02f, .17f, 3.66f, .13f, .34f, rgb(0x37414A), axisZ = false, segments = 16)
         // Long notice text belongs to the native detail sheet, not a 3D texture.
         for (z in listOf(.32f, .84f)) {
@@ -225,8 +243,6 @@ internal object RoomGeometry {
         for (x in listOf(1.36f, 1.88f)) for (z in listOf(3.56f, 3.88f)) metal.box(x, .39f, z, .025f, .78f, .025f, pipe)
         for (y in listOf(.13f, .39f, .65f)) for (i in 0..4) metal.box(1.62f, y, 3.56f + i * .08f, .55f, .016f, .018f, pipe)
         for (i in 0..3) paint.ellipsoid(1.44f + (i % 2) * .24f, .19f + (i / 2) * .26f, 3.70f, .085f, .045f, .14f, rgb(if (i % 2 == 0) 0xC9C5B8 else 0x4C5966))
-        metal.box(-1.87f, .62f, -1.35f, .025f, 1.22f, .025f, rgb(0x9BA7A8))
-        paint.box(-1.78f, .035f, -1.35f, .32f, .05f, .15f, rgb(0x6C7976))
         return mapOf(RoomMaterial.PAINT to paint.build(), RoomMaterial.METAL to metal.build(), RoomMaterial.GLOW to glow.build())
     }
 
@@ -241,28 +257,29 @@ internal object RoomGeometry {
             val paddles = MeshBuilder()
             val height = if (slot.dryer) 1.02f else .95f
             val radius = if (slot.dryer) .23f else .205f
-            val enamel = rgb(if (slot.dryer) 0xE1E4E3 else 0xF0F2F0)
-            // The cabinet is genuinely hollow at the door. A solid white box
-            // behind the old ring made open machines look like a flat appliance icon.
+            val enamel = rgb(if (slot.dryer) 0x3B4757 else 0x27313F)
+            // The cabinet stays open behind the porthole, all the way to the drum.
             body.beveledBox(0f, height / 2 + .025f, 0f, .68f, height - .05f, .65f, .018f, enamel, front = false)
-            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(0xF5F6F3))
-            body.panelWithHole(-.315f, .315f, .17f, height - .155f, 0f, .53f, radius + .026f, .327f, enamel)
-            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, rgb(0xE1E5E4))
-            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(if (slot.dryer) 0xBFC8CB else 0xE5E9E8))
+            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(if (slot.dryer) 0x475464 else 0x35404F))
+            body.panelWithHole(-.336f, .336f, .052f, height - .006f, 0f, .53f, radius + .019f, .325f, enamel)
+            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, enamel)
+            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(0x141B25))
 
             // Recognisable controls: detergent drawer, rotary program dial,
             // recessed display and a separate start button. No invented countdown.
-            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0xC9D0D1))
+            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0x42505C))
             body.box(-.218f, height - .105f, .369f, .123f, .004f, .006f, rgb(0x74838B))
             detail.cylinder(-.045f, height - .102f, .364f, .044f, .031f, rgb(0xAEBAC1), segments = 24)
             body.cylinder(-.045f, height - .102f, .383f, .034f, .007f, rgb(0xE4E8E7), segments = 24)
             body.box(-.045f, height - .077f, .389f, .004f, .014f, .006f, rgb(0x44515C))
-            body.beveledBox(.123f, height - .101f, .356f, .191f, .072f, .017f, .005f, rgb(0x182A34))
+            body.beveledBox(.123f, height - .101f, .356f, .191f, .072f, .017f, .005f,
+                rgb(0x182A34))
             body.cylinder(.267f, height - .101f, .361f, .021f, .018f, rgb(0x697C85), segments = 16)
 
             val drum = MeshBuilder(textured = true).apply { drumInterior(radius) }.build()
             drums.append(drum, slot)
-            body.annulus(0f, .53f, .319f, radius - .008f, radius + .025f, rgb(0x28343B), segments = 48)
+            body.tube(0f, .53f, .313f, radius - .007f, .035f, rgb(0x28343B), segments = 48)
+            body.annulus(0f, .53f, .329f, radius - .010f, radius + .024f, rgb(0x28343B), segments = 48)
             paddles.annulus(0f, .53f, .334f, radius + .004f, radius + .019f, rgb(0x9AA7AD), segments = 48)
             val wall = radius - .006f
             for (blade in 0..2) {
@@ -315,6 +332,70 @@ internal object RoomGeometry {
             RoomMaterial.STEEL to steel.build(), RoomMaterial.DRUM to drums.build())
     }
 
+    /** Narrow, single-row laundry room with the two-panel window on the rear wall. */
+    fun liuyuanEnvironment(): Map<RoomMaterial, MeshData> {
+        val paint = MeshBuilder()
+        val metal = MeshBuilder()
+        val glow = MeshBuilder()
+        val wall = rgb(0xBCAC88)
+        val floor = rgb(0xAC966E)
+        val grout = rgb(0x786949)
+        val wallGrout = rgb(0x8C8068)
+        val frame = rgb(0x101418)
+        val width = 3.44f
+        val depth = 5.94f
+        val back = RoomUtilityLayout.liuyuanRearWall
+        val entrance = back + depth
+        val center = back + depth / 2
+        paint.box(0f, -.053f, center, width, .10f, depth, floor)
+        for (column in -3..3) paint.box(column * .45f, -.001f, center, .007f, .005f, depth, grout)
+        for (row in 1..13) paint.box(0f, .001f, back + row * .45f, width, .004f, .007f, grout)
+        for (side in listOf(-1, 1)) {
+            val x = side * width / 2
+            val corners = listOf(Vec3(x.toDouble(), 0.0, back.toDouble()), Vec3(x.toDouble(), 0.0, entrance.toDouble()),
+                Vec3(x.toDouble(), 2.56, entrance.toDouble()), Vec3(x.toDouble(), 2.56, back.toDouble()))
+            val faces = if (side < 0) corners.reversed() else corners
+            paint.face(faces[0], faces[1], faces[2], faces[3], wall)
+            for (row in 1..5) paint.box(x - side * .008f, .43f * row, center, .005f, .006f, depth, wallGrout)
+            for (column in 1..10) paint.box(x - side * .009f, 1.28f, back + .55f * column, .005f, 2.56f, .006f, wallGrout)
+            paint.box(x - side * .016f, .076f, center, .027f, .15f, depth, rgb(0xBAAF9D))
+        }
+        paint.face(Vec3(-1.72, 2.59, back.toDouble()), Vec3(1.72, 2.59, back.toDouble()),
+            Vec3(1.72, 2.59, entrance.toDouble()), Vec3(-1.72, 2.59, entrance.toDouble()), rgb(0x4A4E56))
+        for (z in listOf(.14f, 2.13f)) {
+            paint.box(.14f, 2.545f, z, .56f, .05f, .39f, rgb(0x3A4048))
+            glow.box(.14f, 2.515f, z, .47f, .015f, .30f, rgb(0xFFF4E2))
+        }
+
+        val windowCenter = RoomUtilityLayout.liuyuanWindowCenter
+        val windowWidth = RoomUtilityLayout.liuyuanWindowWidth
+        val sill = RoomUtilityLayout.liuyuanWindowSill
+        val top = RoomUtilityLayout.liuyuanWindowTop
+        val mid = (sill + top) / 2
+        val windowLeft = windowCenter - windowWidth / 2
+        val windowRight = windowCenter + windowWidth / 2
+        paint.box(0f, sill / 2, back, width, sill, .09f, wall)
+        paint.box(0f, (top + 2.56f) / 2, back, width, 2.56f - top, .09f, wall)
+        paint.box((windowLeft - width / 2) / 2, mid, back, windowLeft + width / 2, top - sill, .09f, wall)
+        paint.box((windowRight + width / 2) / 2, mid, back, width / 2 - windowRight, top - sill, .09f, wall)
+        paint.box(windowCenter, sill - .014f, back + .06f, 1.37f, .06f, .19f, rgb(0xD5CDBD))
+        glow.box(windowCenter, mid, back - .018f, windowWidth - .03f, top - sill - .04f, .018f, rgb(0xB7D3D4))
+        for (offset in listOf(-.38f, .12f, .42f)) {
+            glow.box(windowCenter + offset, mid - .21f, back - .002f, .18f, .39f, .009f, rgb(0x9CBEB2))
+        }
+        for (x in listOf(windowLeft, windowRight)) metal.box(x, mid, back + .04f, .061f, top - sill, .055f, frame)
+        for (y in listOf(sill, top)) metal.box(windowCenter, y, back + .04f, windowWidth + .05f, .046f, .055f, frame)
+
+        // Two practical notices sit above, not behind, the dispenser row.
+        for ((z, heading) in listOf(.24f to 0x71647C, -.28f to 0x9B744B)) {
+            paint.box(-1.692f, 2.025f, z, .025f, .49f, .43f, rgb(0x8D8274))
+            paint.box(-1.676f, 2.025f, z, .009f, .445f, .382f, rgb(0xECE5D8))
+            paint.box(-1.668f, 2.17f, z, .005f, .043f, .275f, rgb(heading))
+            for (line in 0..4) paint.box(-1.668f, 2.09f - line * .054f, z, .005f, .009f, .27f - line * .016f, rgb(0xA29A8D))
+        }
+        return mapOf(RoomMaterial.PAINT to paint.build(), RoomMaterial.METAL to metal.build(), RoomMaterial.GLOW to glow.build())
+    }
+
     fun status(slot: RoomSlot, state: RoomMachineState): MeshData {
         val color = when (state) {
             RoomMachineState.IDLE -> 0x22C55E
@@ -324,10 +405,9 @@ internal object RoomGeometry {
             RoomMachineState.FAULT -> 0xEF4444
             RoomMachineState.UNKNOWN -> 0x6B7280
         }
-        val height = if (slot.dryer) 1.02f else .95f
+        val radius = if (slot.dryer) .23f else .205f
         val local = MeshBuilder().apply {
-            box(.123f, height - .101f, .369f, .133f, .019f, .006f, rgb(color))
-            cylinder(.267f, height - .101f, .374f, .010f, .006f, rgb(color), segments = 10)
+            annulus(0f, .53f, .338f, radius + .014f, radius + .023f, rgb(color), segments = 48)
             if (state == RoomMachineState.FAULT) for (angle in listOf(-.7854f, .7854f)) {
                 polygon(listOf(-.14f to -.015f, .14f to -.015f, .14f to .015f, -.14f to .015f)
                     .map { (x, y) -> (x * cos(angle) - y * sin(angle)) to (.53f + x * sin(angle) + y * cos(angle)) }, .402f, rgb(color))
@@ -449,18 +529,41 @@ internal object RoomGeometry {
         polygon(outline, .204f, rgb(0x4E8EA4))
     }.build().let { local -> MeshBuilder().apply { append(local, slot) }.build() }
 
-    fun windowSash(index: Int): MeshData = MeshBuilder().apply {
-        val direction = if (index % 2 == 0) 1f else -1f
-        val x = direction * .315f
-        for (y in listOf(-.61f, .61f)) box(x, y, 0f, .63f, .035f, .035f, rgb(0x272F36))
-        for (dx in listOf(0f, direction * .63f)) box(dx, 0f, 0f, .028f, 1.22f, .035f, rgb(0x272F36))
-        box(direction * .56f, 0f, .035f, .025f, .15f, .03f, rgb(0xD5DEE8))
-        box(x, .15f, -.012f, .58f, .012f, .012f, rgb(0xA7C7DA))
+    fun windowSash(index: Int): MeshData = windowSash(RoomInteractions.windows(RoomScene.GUIYUAN)[index])
+
+    fun windowSash(window: RoomWindow): MeshData = MeshBuilder().apply {
+        val direction = window.direction
+        val width = window.width
+        val halfHeight = window.height / 2
+        val x = direction * width / 2
+        for (y in listOf(-halfHeight, halfHeight)) box(x, y, 0f, width, .035f, .035f, rgb(0x272F36))
+        for (dx in listOf(0f, direction * width)) box(dx, 0f, 0f, .028f, window.height, .035f, rgb(0x272F36))
+        box(window.handleX, 0f, .035f, .025f, .15f, .03f, rgb(0xD5DEE8))
+        box(x, .15f, -.012f, width - .05f, .012f, .012f, rgb(0xA7C7DA))
+    }.build()
+
+    fun windowPane(window: RoomWindow): MeshData = MeshBuilder().apply {
+        val near = window.direction * .014
+        val far = window.direction * (window.width - .014)
+        val bottom = -window.height / 2.0 + .017
+        val top = -bottom
+        val color = rgb(0xB3CDD1)
+        val left = min(near, far)
+        val right = max(near, far)
+        face(Vec3(left, bottom, 0.0), Vec3(right, bottom, 0.0), Vec3(right, top, 0.0), Vec3(left, top, 0.0), color)
     }.build()
 
     fun faucetWater(): MeshData = MeshBuilder().apply {
-        cylinder(-1.89f, .523f, 3.15f, .012f, 1.014f, rgb(0x98CAD9), axisZ = false, segments = 8)
-        cylinder(-1.89f, .015f, 3.15f, .075f, .009f, rgb(0x79AFBC), axisZ = false, segments = 16)
+        cylinder(0f, -.508f, 0f, .009f, 1.018f, rgb(0x9EC9D4), axisZ = false, segments = 8)
+    }.build()
+
+    fun faucetSplash(): MeshData = MeshBuilder().apply {
+        cylinder(0f, .019f, 0f, .063f, .004f, rgb(0x83AFBF), axisZ = false, segments = 14)
+    }.build()
+
+    fun faucetHandle(): MeshData = MeshBuilder().apply {
+        cylinder(0f, .015f, 0f, .016f, .022f, rgb(0x68777F), axisZ = false, segments = 12)
+        beveledBox(.013f, .025f, 0f, .058f, .012f, .019f, .005f, rgb(0x427A96))
     }.build()
 
     internal fun rgb(color: Int) = floatArrayOf(
@@ -509,8 +612,6 @@ internal class MeshBuilder(textured: Boolean = false) {
         cylinder(0f, y - .029f, .125f, .014f, .033f, chrome, axisZ = false, segments = 12)
         cylinder(0f, y - .045f, .125f, .009f, .002f, darkMetal, axisZ = false, segments = 10)
         cylinder(0f, y + .028f, .074f, .012f, .035f, chrome, axisZ = false, segments = 8)
-        cylinder(0f, y + .05f, .074f, .027f, .013f, darkMetal, axisZ = false, segments = 12)
-        cylinder(0f, y + .058f, .074f, .012f, .005f, RoomGeometry.rgb(0x4C8AB0), axisZ = false, segments = 10)
     }
 
     fun washerValve(x: Float, y: Float, wallZ: Float) {
@@ -593,8 +694,8 @@ internal class MeshBuilder(textured: Boolean = false) {
         fun point(p: Pair<Double, Double>, at: Double) = Vec3(p.first, p.second, at)
         for (index in outer.indices) {
             val next = (index + 1) % outer.size
-            quad(point(outer[index], back), point(outer[next], back), point(outer[next], shoulder), point(outer[index], shoulder), color)
-            quad(point(outer[index], shoulder), point(outer[next], shoulder), point(inner[next], nose), point(inner[index], nose), color)
+            quad(point(outer[index], back), point(outer[index], shoulder), point(outer[next], shoulder), point(outer[next], back), color)
+            quad(point(outer[index], shoulder), point(inner[index], nose), point(inner[next], nose), point(outer[next], shoulder), color)
             triangle(Vec3(x.toDouble(), y.toDouble(), back), point(outer[next], back), point(outer[index], back), color)
             if (front) triangle(Vec3(x.toDouble(), y.toDouble(), nose), point(inner[index], nose), point(inner[next], nose), color)
         }
@@ -727,6 +828,16 @@ internal class MeshBuilder(textured: Boolean = false) {
         for (i in 0 until segments) {
             val a = i * Math.PI * 2 / segments; val b = (i + 1) * Math.PI * 2 / segments
             quad(point(a, inner), point(a, outer), point(b, outer), point(b, inner), color)
+        }
+    }
+
+    fun tube(x: Float, y: Float, z: Float, radius: Float, depth: Float, color: FloatArray, segments: Int) {
+        fun point(angle: Double, offset: Double) = Vec3(x + cos(angle) * radius, y + sin(angle) * radius, z + offset)
+        val half = depth / 2.0
+        for (i in 0 until segments) {
+            val a = i * Math.PI * 2 / segments
+            val b = (i + 1) * Math.PI * 2 / segments
+            quad(point(b, -half), point(a, -half), point(a, half), point(b, half), color)
         }
     }
 

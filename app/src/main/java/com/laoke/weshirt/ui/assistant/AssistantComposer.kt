@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.ui.user.UserFeatureSession
 
@@ -47,7 +49,7 @@ internal fun AssistantComposer(
         }) { voiceButton, voiceFeedback ->
             Surface(
                 modifier = Modifier.fillMaxWidth().testTag("assistant-composer"),
-                shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh,
+                shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerHigh,
                 border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
                 Column {
@@ -56,36 +58,39 @@ internal fun AssistantComposer(
                             AssistantPhotoPreview(it, enabled = controlsEnabled) { onPhoto(null) }
                         }
                     }
-                    BasicTextField(
-                        value = input, onValueChange = { onInput(it.take(MAX_QUESTION_LENGTH)) },
-                        enabled = controlsEnabled,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)
-                            .testTag("assistant-chat-input").semantics { contentDescription = "想问什么？" },
-                        decorationBox = { editor ->
-                            Box {
-                                if (input.isEmpty()) Text("想问什么？", color = colors.onSurfaceVariant)
-                                editor()
-                            }
-                        },
-                    )
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AssistantPhotoInput(session, conversationId, enabled = controlsEnabled, onPhoto = onPhoto)
-                        voiceButton()
+                        BasicTextField(
+                            value = input, onValueChange = { onInput(it.take(MAX_QUESTION_LENGTH)) },
+                            enabled = controlsEnabled,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            maxLines = 4,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("assistant-chat-input")
+                                .semantics { contentDescription = "想问什么？" },
+                            decorationBox = { editor ->
+                                Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                                    if (input.isEmpty()) Text("问问洗衣助手", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                                    editor()
+                                }
+                            },
+                        )
                         if (deepThinkingAvailable) {
-                            FilterChip(selected = deepThink, onClick = onDeepThink, enabled = controlsEnabled,
-                                label = { Text("深度思考", maxLines = 1) })
+                            IconToggleButton(checked = deepThink, onCheckedChange = { onDeepThink() }, enabled = controlsEnabled) {
+                                Icon(Icons.Outlined.AutoAwesome, "深度思考",
+                                    tint = if (deepThink) colors.primary else colors.onSurfaceVariant)
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
-                        FilledIconButton(
-                            onClick = onSend, enabled = canSend,
-                            modifier = Modifier.testTag("assistant-chat-send"),
-                        ) { Icon(Icons.AutoMirrored.Outlined.Send, "发送") }
+                        voiceButton()
+                        if (input.isNotBlank() || photo != null) {
+                            FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.testTag("assistant-chat-send")) {
+                                Icon(Icons.AutoMirrored.Outlined.Send, "发送")
+                            }
+                        }
                     }
                     voiceFeedback()
                 }

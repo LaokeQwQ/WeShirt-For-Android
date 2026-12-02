@@ -13,6 +13,18 @@ data class RoomMachine(
 
 enum class RoomFacility { BOILER, WASHER_NOTICE, DRYER_NOTICE }
 
+enum class RoomScene {
+    GUIYUAN, LIUYUAN;
+
+    companion object {
+        fun forBuilding(code: String): RoomScene? = when {
+            code.equals("guiyuan", ignoreCase = true) -> GUIYUAN
+            code.equals("liuyuan", ignoreCase = true) -> LIUYUAN
+            else -> null
+        }
+    }
+}
+
 enum class RoomMachineState { IDLE, RUNNING, FINISHING, REVIEW, AWAITING_PICKUP, FAULT, UNKNOWN }
 
 enum class PerformanceMode { AUTO, BATTERY, SMOOTH, HIGH }

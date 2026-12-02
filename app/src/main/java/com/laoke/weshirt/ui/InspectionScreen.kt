@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -98,45 +99,47 @@ private fun InspectionContent(state: AppState, vm: AppViewModel, close: () -> Un
     val staleSelection = issues.keys.any { it !in machineIds }
     Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Scaffold(topBar = { TopAppBar(title = { Text("整轮巡检") }, navigationIcon = { IconButton(onClick = close, enabled = !busy) { Icon(Icons.Outlined.Close, "关闭") } }, actions = { TextButton(onClick = { action { load() } }, enabled = !busy) { Text("刷新") } }) }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding().testTag("inspection-round"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item { Text(data.optJSONObject("identity")?.str("label").orEmpty(), style = MaterialTheme.typography.labelLarge) }
-                    item { ChoiceRow("巡检楼栋", buildings.map { it.str("code") to it.str("name") }, building, !busy) { building = it } }
-                    item { Text(if (canOperate) "一次检查本楼全部 ${machines.size} 台机器，仅勾选异常机器。没有勾选时，本轮会登记为全部正常。" else "当前楼栋为只读巡检权限，可查看机器清单和下方的巡检记录。", style = MaterialTheme.typography.bodyMedium) }
-                    item {
-                        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("洗衣房全景图（选填）", style = MaterialTheme.typography.titleSmall)
-                            Text("可拍摄整个洗衣房或选择已有全景照片，保持图片原比例。", style = MaterialTheme.typography.bodySmall)
-                            NativeAttachmentActions(!busy && canOperate, "$account|$building", onMedia = { uri, cleanup ->
-                                val target = building
-                                action {
-                                    try {
-                                        val image = withContext(Dispatchers.IO) { compressPhoto(context, uri, 420_000, 2000) }
-                                        if (!current() || target != building) throw CancellationException("Inspection changed")
-                                        photo = "data:image/jpeg;base64," + Base64.encodeToString(image, Base64.NO_WRAP)
-                                    } finally { cleanup() }
-                                }
-                            }, onError = { error = it }, imagesOnly = true)
-                            if (photo.isNotBlank()) {
-                                AsyncImage(photo, "本轮全景照片预览", Modifier.fillMaxWidth().heightIn(max = 180.dp), contentScale = ContentScale.Fit)
-                                TextButton(onClick = { photo = "" }, enabled = !busy && canOperate) { Text("移除全景图") }
-                            } else Text("未添加图片，可直接提交", style = MaterialTheme.typography.bodySmall)
-                        } }
+            Scaffold(topBar = { TopAppBar(title = { Text("整轮巡检") }, navigationIcon = { IconButton(onClick = close, enabled = !busy) { Icon(Icons.Outlined.Close, "关闭") } }) }) { padding ->
+                PullToRefreshBox(isRefreshing = busy, onRefresh = { action { load() } }, modifier = Modifier.fillMaxSize().padding(padding)) {
+                    LazyColumn(Modifier.fillMaxSize().imePadding().testTag("inspection-round"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item { Text(data.optJSONObject("identity")?.str("label").orEmpty(), style = MaterialTheme.typography.labelLarge) }
+                        item { ChoiceRow("巡检楼栋", buildings.map { it.str("code") to it.str("name") }, building, !busy) { building = it } }
+                        item { Text(if (canOperate) "一次检查本楼全部 ${machines.size} 台机器，仅勾选异常机器。没有勾选时，本轮会登记为全部正常。" else "当前楼栋为只读巡检权限，可查看机器清单和下方的巡检记录。", style = MaterialTheme.typography.bodyMedium) }
+                        item {
+                            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("洗衣房全景图（选填）", style = MaterialTheme.typography.titleSmall)
+                                Text("可拍摄整个洗衣房或选择已有全景照片，保持图片原比例。", style = MaterialTheme.typography.bodySmall)
+                                NativeAttachmentActions(!busy && canOperate, "$account|$building", onMedia = { uri, cleanup ->
+                                    val target = building
+                                    action {
+                                        try {
+                                            val image = withContext(Dispatchers.IO) { compressPhoto(context, uri, 420_000, 2000) }
+                                            if (!current() || target != building) throw CancellationException("Inspection changed")
+                                            photo = "data:image/jpeg;base64," + Base64.encodeToString(image, Base64.NO_WRAP)
+                                        } finally { cleanup() }
+                                    }
+                                }, onError = { error = it }, imagesOnly = true)
+                                if (photo.isNotBlank()) {
+                                    AsyncImage(photo, "本轮全景照片预览", Modifier.fillMaxWidth().heightIn(max = 180.dp), contentScale = ContentScale.Fit)
+                                    TextButton(onClick = { photo = "" }, enabled = !busy && canOperate) { Text("移除全景图") }
+                                } else Text("未添加图片，可直接提交", style = MaterialTheme.typography.bodySmall)
+                            } }
+                        }
+                        item { Text("异常机器 · 已勾选 ${issues.size} 台", style = MaterialTheme.typography.titleMedium) }
+                        if (machines.isEmpty()) item { Text("本楼暂无可巡检机器，请刷新或选择其他楼栋。") }
+                        items(machines, key = { it.str("id") }) { machine ->
+                            val id = machine.str("id")
+                            InspectionMachineRow(machine.str("name"), issues[id], !busy && canOperate, { checked -> issues = if (checked) issues + (id to InspectionIssue(id)) else issues - id }, { value -> issues = issues + (id to value) })
+                        }
+                        if (staleSelection) item { Text("机器清单已变化，请重新选择楼栋并核对本轮异常。", color = MaterialTheme.colorScheme.error) }
+                        item { OutlinedTextField(note, { note = it.take(500) }, label = { Text("本轮备注（选填）") }, enabled = !busy && canOperate, modifier = Modifier.fillMaxWidth(), minLines = 2, supportingText = { Text("${note.length}/500") }) }
+                        item { Button(onClick = { try { confirmation = draft(); confirmedMachines = machineIds } catch (problem: Exception) { error = clientFailure(problem, "请核对巡检内容") } }, enabled = !busy && canOperate && !staleSelection && machineIds.isNotEmpty() && issues.values.all { it.reasons.isNotEmpty() }, modifier = Modifier.fillMaxWidth().testTag("inspection-submit")) { Text(if (busy) "正在处理…" else if (!canOperate) "当前楼栋无上报权限" else if (issues.isEmpty()) "提交本轮 · 全部正常" else "提交本轮 · ${issues.size} 台异常") } }
+                        if (error != null) item { Text(error!!, color = MaterialTheme.colorScheme.error) }
+                        if (feedback != null) item { Text(feedback!!, color = MaterialTheme.colorScheme.primary) }
+                        item { HorizontalDivider(); Text("本楼巡检记录", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge) }
+                        if (history.isEmpty()) item { Text("暂无巡检记录") }
+                        items(history, key = { it.str("id") }) { entry -> InspectionHistoryCard(entry, !busy) { action { val result = vm.api.call("/api/inspections/${vm.api.encoded(entry.str("id"))}/photo"); if (current()) preview = result.str("photoData") } } }
                     }
-                    item { Text("异常机器 · 已勾选 ${issues.size} 台", style = MaterialTheme.typography.titleMedium) }
-                    if (machines.isEmpty()) item { Text("本楼暂无可巡检机器，请刷新或选择其他楼栋。") }
-                    items(machines, key = { it.str("id") }) { machine ->
-                        val id = machine.str("id")
-                        InspectionMachineRow(machine.str("name"), issues[id], !busy && canOperate, { checked -> issues = if (checked) issues + (id to InspectionIssue(id)) else issues - id }, { value -> issues = issues + (id to value) })
-                    }
-                    if (staleSelection) item { Text("机器清单已变化，请重新选择楼栋并核对本轮异常。", color = MaterialTheme.colorScheme.error) }
-                    item { OutlinedTextField(note, { note = it.take(500) }, label = { Text("本轮备注（选填）") }, enabled = !busy && canOperate, modifier = Modifier.fillMaxWidth(), minLines = 2, supportingText = { Text("${note.length}/500") }) }
-                    item { Button(onClick = { try { confirmation = draft(); confirmedMachines = machineIds } catch (problem: Exception) { error = clientFailure(problem, "请核对巡检内容") } }, enabled = !busy && canOperate && !staleSelection && machineIds.isNotEmpty() && issues.values.all { it.reasons.isNotEmpty() }, modifier = Modifier.fillMaxWidth().testTag("inspection-submit")) { Text(if (busy) "正在处理…" else if (!canOperate) "当前楼栋无上报权限" else if (issues.isEmpty()) "提交本轮 · 全部正常" else "提交本轮 · ${issues.size} 台异常") } }
-                    if (error != null) item { Text(error!!, color = MaterialTheme.colorScheme.error) }
-                    if (feedback != null) item { Text(feedback!!, color = MaterialTheme.colorScheme.primary) }
-                    item { HorizontalDivider(); Text("本楼巡检记录", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge) }
-                    if (history.isEmpty()) item { Text("暂无巡检记录") }
-                    items(history, key = { it.str("id") }) { entry -> InspectionHistoryCard(entry, !busy) { action { val result = vm.api.call("/api/inspections/${vm.api.encoded(entry.str("id"))}/photo"); if (current()) preview = result.str("photoData") } } }
                 }
             }
         }

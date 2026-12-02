@@ -57,7 +57,9 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 /** Native SurfaceView/Filament room. All public calls must run on the Android main thread. */
-class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
+class LaundryRoomView @JvmOverloads constructor(
+    context: Context, attrs: AttributeSet? = null, private val roomScene: RoomScene = RoomScene.GUIYUAN,
+) :
     FrameLayout(context, attrs), Choreographer.FrameCallback {
 
     var onMachineSelected: ((String) -> Unit)? = null
@@ -100,8 +102,14 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     private val waterMeshes = mutableMapOf<String, NativeMesh>()
     private val bucketMeshes = mutableMapOf<String, NativeMesh>()
     private val windowMeshes = mutableListOf<NativeMesh>()
-    private val openWindows = BooleanArray(4)
+    private val windowPanes = mutableListOf<NativeMesh>()
+    private val windows = RoomInteractions.windows(roomScene)
+    private val windowMotions = Array(windows.size) { FixtureMotion(.34) }
+    private val windowTravel = FloatArray(windows.size)
+    private val faucetMotion = FixtureMotion(.30)
+    private var faucetHandleMesh: NativeMesh? = null
     private var faucetMesh: NativeMesh? = null
+    private var faucetSplashMesh: NativeMesh? = null
     private var focusTarget: Vec3? = null
     private var focusDistance = 1.0
     private var cameraGoal: RoomCameraPose? = null
@@ -188,7 +196,8 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             performClick()
             val ray = RoomLayout.screenRay(event.x, event.y, surfaceView.width, surfaceView.height, eye, target, fieldOfView)
             val machineSlot = positions.mapNotNull { slot -> slot.intersection(ray)?.let { slot to it } }.minByOrNull { it.second }
-            val fixture = if (RoomLayout.isSurveyedLayout(positions)) RoomInteractions.pick(ray, openWindows) else null
+            val fixture = if (roomScene == RoomScene.LIUYUAN || RoomLayout.isSurveyedLayout(positions))
+                RoomInteractions.pick(ray, windowTravel, roomScene) else null
             if (fixture != null && (machineSlot == null || fixture.second < machineSlot.second)) {
                 when (val hit = fixture.first) {
                     RoomFixture.FAUCET -> toggleFaucet()
@@ -205,7 +214,8 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     }).apply { setOnDoubleTapListener(null) }
 
     init {
-        contentDescription = "三维洗衣房，拖动旋转，双指缩放，点按机器查看详情"
+        contentDescription = if (roomScene == RoomScene.LIUYUAN) "柳园洗衣房场景，拖动旋转，双指缩放"
+            else "三维洗衣房，拖动旋转，双指缩放，点按机器查看详情"
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         surfaceView.setOnTouchListener { _, event ->
             touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
@@ -278,10 +288,13 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
 
     fun setMachines(value: List<RoomMachine>) {
         if (disposed) return
-        val next = value.filter { it.id.isNotBlank() }.distinctBy { it.id }.associateBy { it.id }
-        if (next == machines) return
+        // Only the photographed layout is known for this room. Leave every
+        // machine grey and non-interactive until actual bindings are supplied.
+        val preview = roomScene == RoomScene.LIUYUAN
+        val next = if (preview) emptyMap() else value.filter { it.id.isNotBlank() }.distinctBy { it.id }.associateBy { it.id }
+        val nextPositions = if (preview) RoomLayout.liuyuanSlots else RoomLayout.forMachines(next.values.toList())
+        if (next == machines && positions == nextPositions) return
         val previous = machines
-        val nextPositions = RoomLayout.forMachines(next.values.toList())
         val layoutChanged = positions != nextPositions
         machines = next
         if (engine != null) runCatching {
@@ -300,10 +313,12 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
                 if (depth != extraDepth) {
                     extraDepth = depth
                     environmentMeshes.toList().forEach(::destroyMesh); environmentMeshes.clear()
-                    RoomGeometry.environment(extraDepth).forEach { (kind, geometry) -> environmentMeshes += createMesh(geometry, kind) }
+                    environmentGeometry().forEach { (kind, geometry) -> environmentMeshes += createMesh(geometry, kind) }
 
                 }
-                if (positions.isNotEmpty()) RoomGeometry.machineBodies(positions).forEach { (kind, geometry) -> bodyMeshes += createMesh(geometry, kind) }
+                if (positions.isNotEmpty()) RoomGeometry.machineBodies(positions).forEach { (kind, geometry) ->
+                    bodyMeshes += createMesh(geometry, kind)
+                }
             }
             positions.forEachIndexed { index, slot ->
                 val machine = next[slot.slot]
@@ -313,7 +328,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
                     doorAngles[slot.slot] = if (machine?.state == RoomMachineState.IDLE) OPEN_DOOR_ANGLE else 0f
                     updateDoorTransform(slot, requireNotNull(doorAngles[slot.slot]))
                 }
-                if (previous[slot.slot]?.state != machine?.state || statusMeshes[slot.slot] == null) {
+                if (!preview && (previous[slot.slot]?.state != machine?.state || statusMeshes[slot.slot] == null)) {
                     statusMeshes.remove(slot.slot)?.let(::destroyMesh)
                     statusMeshes[slot.slot] = createMesh(RoomGeometry.status(slot, machine?.state ?: RoomMachineState.UNKNOWN), RoomMaterial.GLOW)
                 }
@@ -344,11 +359,13 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
 
     fun resetCamera() {
         cameraGoal = null; focusTarget = null
-        yaw = 0.0; pitch = RoomOverview.PITCH; zoom = 1.0; yawVelocity = 0.0
+        yaw = if (roomScene == RoomScene.LIUYUAN) RoomOverview.LIUYUAN_YAW else 0.0
+        pitch = RoomOverview.PITCH; zoom = 1.0; yawVelocity = 0.0
         requestFrame(immediate = true)
     }
 
     fun focusMachine(machineId: String) {
+        if (roomScene == RoomScene.LIUYUAN) return
         val slot = positions.firstOrNull { it.slot == machineId } ?: return
         yawVelocity = 0.0
         val pose = RoomCameraPose(slot.point(0f, .95f, 1.55f), slot.point(0f, .53f, .45f))
@@ -357,7 +374,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     }
 
     fun focusFacility(facility: RoomFacility) {
-        if (!RoomLayout.isSurveyedLayout(positions)) return
+        if (roomScene != RoomScene.GUIYUAN || !RoomLayout.isSurveyedLayout(positions)) return
         val pose = if (facility == RoomFacility.BOILER) RoomCameraPose(Vec3(-.55, 1.35, 3.15), Vec3(-1.2, .9, 4.02))
             else RoomCameraPose(Vec3(-.85, 2.0, .58), Vec3(-2.0, RoomUtilityLayout.noticeCenterY.toDouble(), .58))
         yawVelocity = 0.0
@@ -442,7 +459,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     private fun renderFrame(frameTimeNanos: Long) {
         callbackScheduled = false
         if (!canRender()) return
-        val animated = hasAnimatedGarments() || doorsMoving()
+        val animated = hasAnimatedGarments() || doorsMoving() || faucetMotion.moving || windowMotions.any { it.moving }
         val moving = touching || abs(yawVelocity) > .015 || cameraGoal != null
         controller.setActivity(moving, animated)
         val quality = controller.state()
@@ -456,6 +473,9 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
                 if (abs(yaw) >= Math.PI) yawVelocity = 0.0
             }
             updateCamera(elapsed)
+            val animateFixtures = motionEnabled()
+            for ((index, motion) in windowMotions.withIndex()) if (motion.step(elapsed, animateFixtures)) updateWindowTransform(index)
+            if (faucetMotion.step(elapsed, animateFixtures)) updateFaucet()
             positions.forEach { slot ->
                 val desired = if (machines[slot.slot]?.state == RoomMachineState.IDLE) OPEN_DOOR_ANGLE else 0f
                 val current = doorAngles[slot.slot] ?: desired
@@ -528,8 +548,16 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             .direction(-.35f, -1f, -.4f).castShadows(true).build(e, lightEntity)
         scene?.addEntity(lightEntity)
         createMaterials(e)
-        RoomGeometry.environment().forEach { (kind, geometry) -> environmentMeshes += createMesh(geometry, kind) }
-        repeat(4) { index -> windowMeshes += createMesh(RoomGeometry.windowSash(index), RoomMaterial.METAL); updateWindowTransform(index) }
+        environmentGeometry().forEach { (kind, geometry) -> environmentMeshes += createMesh(geometry, kind) }
+        windows.forEachIndexed { index, window ->
+            windowMeshes += createMesh(RoomGeometry.windowSash(window), RoomMaterial.METAL)
+            windowPanes += createMesh(RoomGeometry.windowPane(window), RoomMaterial.GLASS)
+            updateWindowTransform(index)
+        }
+        if (roomScene == RoomScene.GUIYUAN) {
+            faucetHandleMesh = createMesh(RoomGeometry.faucetHandle(), RoomMaterial.METAL)
+            updateFaucet()
+        }
         uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
             renderCallback = object : UiHelper.RendererCallback {
                 override fun onNativeWindowChanged(surface: Surface) {
@@ -572,6 +600,9 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         }
     }
 
+    private fun environmentGeometry() = if (roomScene == RoomScene.LIUYUAN) RoomGeometry.liuyuanEnvironment()
+        else RoomGeometry.environment(extraDepth)
+
     private fun createMaterials(e: Engine) {
         val lit = RoomMaterialAssets.material(context, e, "room-surfaces").also(materials::add)
         val unlit = RoomMaterialAssets.material(context, e, "room-lights").also(materials::add)
@@ -607,7 +638,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         queueMaterialCompilation(e, lit, LIT_VARIANTS)
         queueMaterialCompilation(e, unlit, 0)
         queueMaterialCompilation(e, drum, LIT_VARIANTS)
-        queueMaterialCompilation(e, glass, Material.UserVariantFilterBit.DIRECTIONAL_LIGHTING)
+        queueMaterialCompilation(e, glass, 0)
         e.flush()
     }
 
@@ -686,13 +717,13 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         setMeshPose(glassMeshes[slot.slot], hinge, slot.yaw + angle)
     }
 
-    private fun setMeshPose(mesh: NativeMesh?, center: Vec3, angle: Float) {
+    private fun setMeshPose(mesh: NativeMesh?, center: Vec3, angle: Float, verticalScale: Float = 1f, horizontalScale: Float = 1f) {
         val e = engine ?: return
         mesh ?: return
         val c = cos(angle); val s = sin(angle)
         transform.fill(0f)
-        transform[0] = c; transform[2] = -s; transform[5] = 1f
-        transform[8] = s; transform[10] = c; transform[15] = 1f
+        transform[0] = c * horizontalScale; transform[2] = -s * horizontalScale; transform[5] = verticalScale
+        transform[8] = s * horizontalScale; transform[10] = c * horizontalScale; transform[15] = 1f
         transform[12] = center.x.toFloat(); transform[13] = center.y.toFloat(); transform[14] = center.z.toFloat()
         e.transformManager.setTransform(e.transformManager.getInstance(mesh.entity), transform)
     }
@@ -703,17 +734,17 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     }
 
     private fun updateWindowTransform(index: Int) {
-        val center = if (index < 2) -.845 else .845
-        val leftHinge = index % 2 == 0
-        val origin = Vec3(center + if (leftHinge) -.63 else .63, 1.5, -2.03)
-        val angle = if (openWindows[index]) { if (leftHinge) -1f else 1f } else 0f
-        setMeshPose(windowMeshes.getOrNull(index), origin, angle)
+        val travel = windowMotions[index].position
+        windowTravel[index] = travel
+        val window = windows[index]
+        setMeshPose(windowMeshes.getOrNull(index), window.hinge, window.angle(travel))
+        setMeshPose(windowPanes.getOrNull(index), window.hinge, window.angle(travel))
     }
 
     private fun toggleWindow(index: Int) {
-        if (index !in openWindows.indices) return
+        val motion = windowMotions.getOrNull(index) ?: return
         runCatching {
-            openWindows[index] = !openWindows[index]
+            motion.toggle(motionEnabled())
             updateWindowTransform(index)
             requestFrame(immediate = true)
         }.onFailure(::failRenderer)
@@ -721,11 +752,26 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
 
     private fun toggleFaucet() {
         runCatching {
-            val old = faucetMesh
-            if (old == null) faucetMesh = createMesh(RoomGeometry.faucetWater(), RoomMaterial.PAINT)
-            else { destroyMesh(old); faucetMesh = null }
+            faucetMotion.toggle(motionEnabled())
+            updateFaucet()
             requestFrame(immediate = true)
         }.onFailure(::failRenderer)
+    }
+
+    private fun updateFaucet() {
+        val opening = faucetMotion.position
+        setMeshPose(faucetHandleMesh, RoomUtilityLayout.faucetLever, opening * -1.28f)
+        val flow = ((opening - .12f) / .88f).coerceIn(0f, 1f)
+        if (flow > .005f) {
+            val water = faucetMesh ?: createMesh(RoomGeometry.faucetWater(), RoomMaterial.PAINT).also { faucetMesh = it }
+            setMeshPose(water, RoomUtilityLayout.faucetSpout, 0f, flow, .16f + .84f * flow)
+        } else faucetMesh?.let { destroyMesh(it); faucetMesh = null }
+        val splash = ((flow - .92f) / .08f).coerceIn(0f, 1f)
+        if (splash > .005f) {
+            val floor = RoomUtilityLayout.faucetSpout.copy(y = 0.0)
+            val water = faucetSplashMesh ?: createMesh(RoomGeometry.faucetSplash(), RoomMaterial.PAINT).also { faucetSplashMesh = it }
+            setMeshPose(water, floor, 0f, horizontalScale = splash)
+        } else faucetSplashMesh?.let { destroyMesh(it); faucetSplashMesh = null }
     }
 
     private fun interruptCameraFlight() {
@@ -744,11 +790,11 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
     private fun updateCamera(elapsed: Double = 0.0) {
         if (viewportWidth <= 0 || viewportHeight <= 0) return
         val aspect = viewportWidth.toDouble() / viewportHeight
-        val surveyed = RoomLayout.isSurveyedLayout(positions)
+        val surveyed = roomScene == RoomScene.LIUYUAN || RoomLayout.isSurveyedLayout(positions)
         fieldOfView = if (surveyed) { if (aspect < .85) 72.0 else 58.0 } else 45.0
         if (surveyed && (overviewFit == null || overviewFitWidth != viewportWidth ||
                 overviewFitHeight != viewportHeight || overviewFitLayout != layoutVersion)) {
-            overviewFit = RoomOverview.fit(positions, aspect, fieldOfView)
+            overviewFit = RoomOverview.fit(positions, aspect, fieldOfView, roomScene)
             overviewFitWidth = viewportWidth; overviewFitHeight = viewportHeight; overviewFitLayout = layoutVersion
         }
         val overviewTarget = if (surveyed) {
@@ -889,7 +935,9 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
             swapChain?.let { remaining -> swapChain = null; e.destroySwapChain(remaining); e.flushAndWait() }
             meshes.toList().forEach(::destroyMesh)
             statusMeshes.clear(); garmentMeshes.clear(); environmentMeshes.clear(); bodyMeshes.clear()
-            doorMeshes.clear(); glassMeshes.clear(); doorAngles.clear(); garmentAngles.clear(); waterMeshes.clear(); bucketMeshes.clear(); windowMeshes.clear(); faucetMesh = null
+            doorMeshes.clear(); glassMeshes.clear(); doorAngles.clear(); garmentAngles.clear(); waterMeshes.clear(); bucketMeshes.clear()
+            windowMeshes.clear(); windowPanes.clear()
+            faucetMesh = null; faucetHandleMesh = null; faucetSplashMesh = null
             if (lightEntity != 0) {
                 scene?.remove(lightEntity); e.destroyEntity(lightEntity); EntityManager.get().destroy(lightEntity); lightEntity = 0
             }

@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.laoke.weshirt.ui
 
+import com.laoke.weshirt.room.RoomScene
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -9,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -19,6 +22,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import com.laoke.weshirt.ui.assistant.AssistantScreen
+import com.laoke.weshirt.ui.assistant.AssistantTitle
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -74,16 +79,28 @@ import kotlinx.coroutines.delay
             }
         }
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-            TopAppBar(title = { Column { Text(if(state.tab == 0) "WeShirt" else when (state.tab) { 1 -> "我的洗衣"; 2 -> "频道"; 4 -> "AI 助手"; else -> "我的" }, style = MaterialTheme.typography.titleLarge); if(state.tab == 0) Text("把等衣的时间，留给生活", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = {
+            TopAppBar(title = {
+                when (state.tab) {
+                    0 -> Column {
+                        Text("WeShirt", style = MaterialTheme.typography.titleLarge)
+                        Text("把等衣的时间，留给生活", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    1 -> Text("我的洗衣", style = MaterialTheme.typography.titleLarge)
+                    2 -> Text("频道", style = MaterialTheme.typography.titleLarge)
+                    4 -> AssistantTitle()
+                    else -> Text("我的", style = MaterialTheme.typography.titleLarge)
+                }
+            }, actions = {
                 if(state.tab == 0) FilledTonalButton(onClick = { buildingPicker = true }, enabled = state.authReady, contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp)); Text(state.buildings.find { it.code == state.building }?.name ?: "选择楼栋") }
                 if (state.tab == 0) IconButton(onClick = { display = true }, enabled = state.building.isNotBlank()) { Icon(Icons.Outlined.Fullscreen, "大屏看板") }
-                IconButton(onClick = { vm.refresh(forceMetadata = true) }, enabled = !state.loading) { Icon(Icons.Outlined.Refresh, "刷新") }
             })
         }, bottomBar = {
             WeShirtNavigation(state) { if (it != state.tab) vm.tab(it) }
 
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(forceMetadata = true) },
+                modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxSize()) {
                 if (!state.authReady && when (state.tab) {
                         0 -> state.building.isBlank()
                         1 -> state.profile == null || state.savedLaundrySyncedAt == null
@@ -96,7 +113,7 @@ import kotlinx.coroutines.delay
                             val current = vm.state.value
                             if (current.tab == 0 && current.endpoint == state.endpoint && current.building == state.building &&
                                 current.machines.any { it.id == machine.id }) selectedId = machine.id
-                        }, onQuality = vm::message, allow3D = state.building.equals("guiyuan", ignoreCase = true),
+                        }, onQuality = vm::message, allow3D = RoomScene.forBuilding(state.building) != null,
                             onViewChanged = { selectedId = null })
                         1 -> LaundryScreen(state, vm, onLogin)
                         2 -> key(state.endpoint, state.profile?.id) { ChannelScreen(state, vm, onLogin) }
@@ -105,6 +122,7 @@ import kotlinx.coroutines.delay
                             { buildingPicker = true }, { backgroundSettings = true }, appUpdates, onInstallUpdate)
                     }
                 }
+            }
             }
         }
         // Machine data is public. Account restoration must not hold the room or
@@ -127,8 +145,11 @@ import kotlinx.coroutines.delay
         OverdueCollectionPrompt(state, vm, enabled = !display && selected == null && state.pendingShare == null && !buildingPicker && !backgroundSettings && !queueInbox)
         if (queueInbox && state.profile != null) com.laoke.weshirt.ui.social.QueueNoticeDialog(state, vm) { queueInbox = false }
         state.pendingShare?.takeIf { it.origin == state.endpoint }?.let { share ->
-            if (state.profile == null) AlertDialog(onDismissRequest = vm::dismissShare, title = { Text(if (share.kind == "skill") "导入洗衣助手 Skill" else "朋友邀请") }, text = { Text("登录当前服务后可以查看邀请；确认后才会添加。") }, confirmButton = { TextButton(onClick = onLogin, enabled = !state.busy) { Text("钉钉登录") } }, dismissButton = { TextButton(onClick = vm::dismissShare) { Text("取消") } })
-            else if (share.kind == "skill") com.laoke.weshirt.ui.assistant.AssistantDialog(state, vm, initialSkill = share.ticket, close = vm::dismissShare)
+            if (share.kind == "skill") AlertDialog(onDismissRequest = vm::dismissShare,
+                title = { Text("链接已停用") },
+                text = { Text("此链接来自旧版洗衣助手。你可以在助手里发起新的对话。") },
+                confirmButton = { TextButton(onClick = vm::dismissShare) { Text("知道了") } })
+            else if (state.profile == null) AlertDialog(onDismissRequest = vm::dismissShare, title = { Text("朋友邀请") }, text = { Text("登录当前服务后可以查看邀请；确认后才会添加。") }, confirmButton = { TextButton(onClick = onLogin, enabled = !state.busy) { Text("钉钉登录") } }, dismissButton = { TextButton(onClick = vm::dismissShare) { Text("取消") } })
             else com.laoke.weshirt.ui.social.SocialDialog(state, vm, close = vm::dismissShare, initialInvite = share.ticket)
         }
         state.announcements.firstOrNull()?.let { announcement -> AlertDialog(onDismissRequest = { vm.dismissAnnouncement(false) }, title = { Text(announcement.str("title", "公告")) }, text = { LazyColumn { item { NativeMarkdown(announcement.str("markdown", announcement.str("content"))) } } }, dismissButton = { TextButton(onClick = { vm.dismissAnnouncement(false) }, enabled = !state.busy) { Text("退出") } }, confirmButton = { TextButton(onClick = { vm.dismissAnnouncement(true) }, enabled = !state.busy) { Text("不再提醒并退出") } }) }
@@ -165,10 +186,21 @@ import kotlinx.coroutines.delay
         if(action != null) Button(onClick = onAction) { Text(action) }
     }
 }
-@Composable fun NativeMarkdown(text: String) {
+@Composable fun NativeMarkdown(text: String, assistantReply: Boolean = false) {
     val context = LocalContext.current
-    val color = MaterialTheme.colorScheme.onSurface
-    val markwon = remember(context) { io.noties.markwon.Markwon.builder(context).usePlugin(io.noties.markwon.ext.tables.TablePlugin.create(context)).usePlugin(io.noties.markwon.ext.strikethrough.StrikethroughPlugin.create()).usePlugin(object : io.noties.markwon.AbstractMarkwonPlugin() {
+    val colors = MaterialTheme.colorScheme
+    val color = colors.onSurface
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val markwon = remember(context, assistantReply, colors) { io.noties.markwon.Markwon.builder(context).usePlugin(io.noties.markwon.ext.tables.TablePlugin.create(context)).usePlugin(io.noties.markwon.ext.strikethrough.StrikethroughPlugin.create()).usePlugin(object : io.noties.markwon.AbstractMarkwonPlugin() {
+        override fun configureTheme(builder: io.noties.markwon.core.MarkwonTheme.Builder) {
+            if (!assistantReply) return
+            val divider = colors.outlineVariant.toArgb()
+            builder.linkColor(colors.primary.toArgb()).blockQuoteColor(divider).listItemColor(colors.onSurfaceVariant.toArgb())
+                .codeTextColor(colors.onSurface.toArgb()).codeBlockTextColor(colors.onSurface.toArgb())
+                .codeBackgroundColor(colors.surfaceContainerHigh.toArgb()).codeBlockBackgroundColor(colors.surfaceContainerHigh.toArgb())
+                .thematicBreakColor(divider).headingBreakColor(divider)
+                .headingTextSizeMultipliers(floatArrayOf(1.50f, 1.30f, 1.18f, 1.08f, 1f, 1f))
+        }
         override fun configureConfiguration(builder: io.noties.markwon.MarkwonConfiguration.Builder) { builder.linkResolver { _, link -> if(Uri.parse(link).scheme == "https") runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }; Unit } }
     }).build() }
     val parsed = remember(text, markwon) { markwon.parse(text) }
@@ -186,8 +218,14 @@ import kotlinx.coroutines.delay
         }
         found.distinct()
     }
+    val formatted = remember(markwon, parsed) { markwon.render(parsed) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        androidx.compose.ui.viewinterop.AndroidView(factory = { android.widget.TextView(it).apply { textSize = 16f; setLineSpacing(6f, 1.1f) } }, update = { view -> view.setTextColor(android.graphics.Color.argb(255, (color.red*255).toInt(), (color.green*255).toInt(), (color.blue*255).toInt())); markwon.setParsedMarkdown(view, markwon.render(parsed)) })
+        androidx.compose.ui.viewinterop.AndroidView(factory = { android.widget.TextView(it).apply { textSize = 16f } }, update = { view ->
+            view.setTextColor(color.toArgb())
+            view.includeFontPadding = !assistantReply
+            view.setLineSpacing(if (assistantReply) with(density) { 3.dp.toPx() } else 6f, if (assistantReply) 1.24f else 1.1f)
+            markwon.setParsedMarkdown(view, formatted)
+        })
         images.forEach { address -> coil.compose.AsyncImage(coil.request.ImageRequest.Builder(context).data(address).size(1200).build(), "Markdown 图片", Modifier.fillMaxWidth().heightIn(max = 420.dp)) }
     }
 }

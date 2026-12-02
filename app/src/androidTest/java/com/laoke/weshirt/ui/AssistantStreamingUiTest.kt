@@ -50,6 +50,7 @@ class AssistantStreamingUiTest {
     private val streamPosts = AtomicInteger()
     private val historyGets = AtomicInteger()
     private val completed = AtomicBoolean()
+    private val rejectBeforeOutput = AtomicBoolean()
     private lateinit var vm: AppViewModel
     private lateinit var client: OkHttpClient
     private var previous = emptyMap<String, Any?>()
@@ -62,6 +63,13 @@ class AssistantStreamingUiTest {
         client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
+            if (path == "/api/assistant/chat/stream" && rejectBeforeOutput.get()) {
+                streamPosts.incrementAndGet()
+                val error = """{"error":{"code":"tool_limit","message":"AI 查询次数已达上限，请缩短问题后重试","eventId":"fixture-422"}}"""
+                return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(422).message("Unprocessable Entity")
+                    .body(error.toResponseBody("application/json".toMediaType())).build()
+            }
             val body: ResponseBody = if (path == "/api/assistant/chat/stream") {
                 assertEquals("Bearer streaming-ui-access", request.header("Authorization"))
                 assertEquals("text/event-stream", request.header("Accept"))
@@ -135,6 +143,7 @@ class AssistantStreamingUiTest {
             compose.onAllNodesWithTag("assistant-stream-answer").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("assistant-conversation").performScrollToNode(hasTestTag("assistant-message:1"))
         compose.onNodeWithTag("assistant-stream-answer").assertDoesNotExist()
+        compose.onNodeWithText("复制", substring = true).assertDoesNotExist()
         assertEquals(1, streamPosts.get())
         assertEquals(0, historyGets.get())
         compose.onNodeWithTag("assistant-open-history").assertIsDisplayed()
@@ -157,6 +166,7 @@ class AssistantStreamingUiTest {
     }
 
     @Test fun photoButtonOffersCameraAndGalleryWithoutUploadingOrLoadingHistory() {
+        compose.onNodeWithText("测试同学，你好！").assertIsDisplayed()
         val composer = hasAnyAncestor(hasTestTag("assistant-composer"))
         compose.onNode(hasTestTag("assistant-voice-input") and composer).assertIsDisplayed()
         compose.onNode(hasTestTag("assistant-photo-input") and composer).assertIsDisplayed()
@@ -168,6 +178,18 @@ class AssistantStreamingUiTest {
         compose.onNodeWithText("相机拍照").assertIsDisplayed()
         compose.onNodeWithText("从相册选择").assertIsDisplayed()
         assertEquals(0, streamPosts.get())
+        assertEquals(0, historyGets.get())
+    }
+
+    @Test fun rejectedQuestionRemainsEditableWithoutCreatingAnAnswerBubble() {
+        rejectBeforeOutput.set(true)
+        send()
+        val rejection = hasText("AI 查询次数已达上限，请缩短问题后重试", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodes(rejection).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(rejection).assertTextContains("状态码 422", substring = true)
+        compose.onNodeWithTag("assistant-chat-input").assertTextContains("哪台空闲？")
+        compose.onNodeWithTag("assistant-stream-answer").assertDoesNotExist()
+        assertEquals(1, streamPosts.get())
         assertEquals(0, historyGets.get())
     }
 

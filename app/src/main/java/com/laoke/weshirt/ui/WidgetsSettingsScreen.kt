@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -84,21 +85,23 @@ internal class AndroidWidgetsManager(private val context: Context) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Scaffold(topBar = { TopAppBar(title = { Text("桌面小组件") }, navigationIcon = {
                 IconButton(onClick = close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            }, actions = { IconButton(onClick = ::refresh, enabled = !loading) { Icon(Icons.Outlined.Refresh, "刷新已添加数量") } }) }) { padding ->
-                WidgetsSettingsContent(state ?: WidgetsManagementState(emptyList(), false, WidgetDesktopFamily.GENERIC),
-                    info = info, modifier = Modifier.padding(padding), onAdd = { entry ->
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastPinAt >= 1500) {
-                            lastPinAt = now
-                            info = try {
-                                if (manager.add(entry.key)) "已请求系统添加，请在桌面弹窗中确认；确认前不会计入已添加数量。"
-                                else "当前桌面未打开添加弹窗，请按下方指引手动添加。"
-                            } catch (_: RuntimeException) { "添加请求未打开，请按下方指引手动添加。\n状态码 0 · 事件 client_widget_${UUID.randomUUID().toString().replace("-", "")}" }
-                        }
-                    }, onHome = {
-                        try { context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        catch (_: RuntimeException) { info = "请使用系统手势或主屏幕键返回桌面。" }
-                    })
+            }) }) { padding ->
+                PullToRefreshBox(isRefreshing = loading, onRefresh = ::refresh, modifier = Modifier.fillMaxSize().padding(padding)) {
+                    WidgetsSettingsContent(state ?: WidgetsManagementState(emptyList(), false, WidgetDesktopFamily.GENERIC),
+                        info = info, modifier = Modifier, onAdd = { entry ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastPinAt >= 1500) {
+                                lastPinAt = now
+                                info = try {
+                                    if (manager.add(entry.key)) "已请求系统添加，请在桌面弹窗中确认；确认前不会计入已添加数量。"
+                                    else "当前桌面未打开添加弹窗，请按下方指引手动添加。"
+                                } catch (_: RuntimeException) { "添加请求未打开，请按下方指引手动添加。\n状态码 0 · 事件 client_widget_${UUID.randomUUID().toString().replace("-", "")}" }
+                            }
+                        }, onHome = {
+                            try { context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            catch (_: RuntimeException) { info = "请使用系统手势或主屏幕键返回桌面。" }
+                        })
+                }
             }
         }
     }

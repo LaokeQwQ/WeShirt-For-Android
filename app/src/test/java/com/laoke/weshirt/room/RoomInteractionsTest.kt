@@ -27,10 +27,39 @@ class RoomInteractionsTest {
         assertNull(RoomInteractions.pick(Ray(Vec3(0.0, 1.5, 0.0), Vec3(0.0, 0.0, 1.0))))
         val closedRay = Ray(Vec3(-.915, 1.5, -1.0), Vec3(0.0, 0.0, -1.0))
         assertEquals(RoomFixture.WINDOW_0, RoomInteractions.pick(closedRay)?.first)
-        val opened = booleanArrayOf(true, false, false, false)
+        val opened = floatArrayOf(1f, 0f, 0f, 0f)
         assertNull(RoomInteractions.pick(closedRay, opened))
         val movedHandle = Ray(Vec3(-1.202, 1.5, -1.0), Vec3(0.0, 0.0, -1.0))
         assertEquals(RoomFixture.WINDOW_0, RoomInteractions.pick(movedHandle, opened)?.first)
+    }
+
+    @Test fun fixtureMotionReversesInPlaceAndSnapsForReducedMotion() {
+        val motion = FixtureMotion(.30)
+        motion.toggle(animate = true)
+        assertTrue(motion.moving)
+        assertEquals(0f, motion.position, 0f)
+        motion.step(.075, animate = true)
+        assertEquals(.15625f, motion.position, .0001f)
+        motion.toggle(animate = true)
+        assertEquals(.15625f, motion.position, .0001f)
+        motion.step(.15, animate = true)
+        assertEquals(.078125f, motion.position, .0001f)
+        motion.step(.15, animate = true)
+        assertEquals(0f, motion.position, 0f)
+        assertTrue(!motion.moving)
+        motion.toggle(animate = false)
+        assertEquals(1f, motion.position, 0f)
+        assertTrue(!motion.moving)
+    }
+
+    @Test fun liuyuanWindowHitBoxTracksTheAnimatedHandleAndHasNoGuiyuanFacilities() {
+        val progress = .6f
+        val window = RoomInteractions.windows(RoomScene.LIUYUAN).first()
+        val handle = window.handle(progress)
+        val ray = Ray(handle + Vec3(0.0, 0.0, 1.0), Vec3(0.0, 0.0, -1.0))
+        assertEquals(RoomFixture.WINDOW_0, RoomInteractions.pick(ray, floatArrayOf(progress, 0f), RoomScene.LIUYUAN)?.first)
+        val originalTap = Ray(Vec3(-1.5, 1.03, 3.15), Vec3(-1.0, 0.0, 0.0))
+        assertNull(RoomInteractions.pick(originalTap, scene = RoomScene.LIUYUAN))
     }
 
     @Test fun enlargedNoticeBoardsAreClickableAboveTheDosingEquipment() {

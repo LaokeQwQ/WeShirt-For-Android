@@ -83,7 +83,7 @@ class AssistantPreloader(
 
     private fun copy(panel: AssistantPanel) = panel.copy(data = panel.data?.let { JSONObject(it.toString()) })
     companion object {
-        val OPEN_PANELS = setOf("status", "skills", "memory", "preferences")
-        val NAMES = OPEN_PANELS + "history"
+        val OPEN_PANELS = setOf("status")
+        val NAMES = OPEN_PANELS + setOf("history", "memory")
     }
 }

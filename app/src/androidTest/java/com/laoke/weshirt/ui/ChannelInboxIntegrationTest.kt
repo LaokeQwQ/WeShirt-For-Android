@@ -53,6 +53,7 @@ class ChannelInboxIntegrationTest {
     private val releaseMessages = java.util.concurrent.CountDownLatch(1)
     @Volatile private var delayConversation = false
     @Volatile private var memoryRecovered = false
+    @Volatile private var mcpIssued = false
     private val readIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var previous = emptyMap<String, Any?>()
     @Volatile private var replaceVisibleMessage = false
@@ -86,6 +87,14 @@ class ChannelInboxIntegrationTest {
                     check(releaseMemory.await(60, TimeUnit.SECONDS))
                     if (!memoryRecovered) return json("""{"error":{"code":"memory_fixture","message":"记忆资料暂不可用","eventId":"fixture-memory"}}""", 503)
                     return json("""{"enabled":true,"note":"已恢复的个人备注"}""")
+                }
+                if (path == "/api/assistant/mcp-token") {
+                    if (!signed) return json("{}", 401)
+                    if (request.method == "POST") {
+                        mcpIssued = true
+                        return json("""{"issued":true,"resetsRemaining":5,"token":"ws_mcp.channel-user.aaaaaaaaaaaaaaaaaaaaaaaa"}""")
+                    }
+                    return json("""{"issued":$mcpIssued,"resetsRemaining":5}""")
                 }
                 if (path == "/api/messages/media/image-fixture") return MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(imageBytes))
                 if (path == "/api/messages" && request.method == "POST") {
@@ -287,13 +296,25 @@ class ChannelInboxIntegrationTest {
         compose.onNodeWithTag("assistant-status-card").assertIsDisplayed()
         compose.onNodeWithTag("assistant-open-history").assertIsDisplayed()
         assertFalse(requests.any { it.requestUrl!!.encodedPath == "/api/assistant/history" })
-        assertEquals("The state card must not wait for optional memory", 1L, releaseMemory.count)
-        assertEquals("Opening the assistant must join the existing background preload", 1, requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" })
+        assertFalse(requests.any { it.requestUrl!!.encodedPath in setOf("/api/assistant/memory", "/api/assistant/mcp-token", "/api/assistant/skills", "/api/assistant/preferences") })
+        compose.onNodeWithText("技能与分享").assertDoesNotExist()
+        compose.onNodeWithText("提示词").assertDoesNotExist()
         assertTrue("The independent assistant must use the current authenticated account", requests.filter { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") }.all { it.getHeader("Authorization") == "Bearer channel-fixture" })
         captureScreen("native-assistant-page")
+        compose.onNodeWithTag("navigation:3").performClick()
+        val settings = compose.onNodeWithTag("settings-sections")
+        compose.onNodeWithText("退出登录").assertExists()
+        compose.onNodeWithText("系统洗衣提醒").assertDoesNotExist()
+        compose.onNodeWithText("使用个人记忆").assertDoesNotExist()
+        val assistant = hasTestTag("settings-section:assistant")
+        settings.performScrollToNode(assistant)
+        compose.onNode(assistant).performClick()
+        val memory = hasTestTag("settings-section:assistant-memory")
+        settings.performScrollToNode(memory)
+        compose.onNode(memory).performClick()
         releaseMemory.countDown()
         compose.waitUntil(10_000) { vm.state.value.assistant.panels["memory"]?.error != null }
-        compose.onNodeWithTag("assistant-tab:2").performScrollTo().performClick()
+        settings.performScrollToNode(hasTestTag("assistant-error:memory"))
         compose.onNodeWithTag("assistant-error:memory").assertIsDisplayed()
         val otherPanels = requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" }
         val memoryRequests = requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" }
@@ -301,9 +322,25 @@ class ChannelInboxIntegrationTest {
         compose.onNodeWithTag("assistant-retry:memory").performScrollTo().assertIsDisplayed().performClick()
         compose.waitUntil(10_000) { requests.count { it.requestUrl!!.encodedPath == "/api/assistant/memory" } > memoryRequests }
         compose.waitUntil(10_000) { vm.state.value.assistant.panels["memory"]?.data?.str("note") == "已恢复的个人备注" }
-        compose.onNodeWithText("已恢复的个人备注").performScrollTo().assertIsDisplayed()
+        settings.performScrollToNode(hasTestTag("assistant-memory-note"))
+        compose.onNodeWithTag("assistant-memory-note").assertTextContains("已恢复的个人备注")
         assertEquals("A panel retry must not reload unrelated assistant panels", otherPanels, requests.count { it.requestUrl!!.encodedPath.startsWith("/api/assistant/") && it.requestUrl!!.encodedPath != "/api/assistant/memory" })
         captureScreen("native-assistant-partial-retry")
+
+        settings.performScrollToNode(memory)
+        compose.onNode(memory).performClick()
+        val credential = hasTestTag("settings-section:assistant-mcp")
+        settings.performScrollToNode(credential)
+        compose.onNode(credential).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("生成令牌").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(requests.any { it.requestUrl!!.encodedPath == "/api/assistant/mcp-token" && it.method == "GET" })
+        settings.performScrollToNode(hasText("生成令牌"))
+        compose.onNodeWithText("生成令牌").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("assistant-mcp-new-token").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("assistant-mcp-new-token").assertIsDisplayed()
+        compose.onNodeWithText("已保存，关闭").performClick()
+        compose.onNodeWithTag("assistant-mcp-new-token").assertDoesNotExist()
+        assertEquals(1, requests.count { it.requestUrl!!.encodedPath == "/api/assistant/mcp-token" && it.method == "POST" })
         compose.onNodeWithTag("navigation:2").performClick()
         compose.onNodeWithTag("channel-directory").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()

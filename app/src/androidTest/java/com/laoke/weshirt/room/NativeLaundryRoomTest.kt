@@ -217,13 +217,33 @@ class NativeLaundryRoomTest {
         assertTrue(errors.get().isEmpty())
     }
 
-    private fun withRoom(test: (ActivityScenario<MainActivity>, LaundryRoomView, AtomicReference<List<String>>) -> Unit) {
+    @Test fun liuyuanShowsAllUnboundPlacementsWithoutActingOnSyntheticData() = withRoom(RoomScene.LIUYUAN) { _, room, errors ->
+        val selected = AtomicReference<String?>(null)
+        onMain {
+            room.onMachineSelected = selected::set
+            room.setMachines(listOf(RoomMachine("synthetic-fixture-dryer", "D2", "Synthetic test data", RoomMachineState.RUNNING, kind = "dryer")))
+        }
+        await("柳园预览未提交帧") {
+            val stats = snapshot(room)
+            stats.renderedFrames > 0 && stats.pendingMaterialCompilations == 0
+        }
+        assertEquals("The preview must not expose bound machine IDs", 0, snapshot(room).machineCount)
+        val position = onMain { room.machineScreenPosition("unbound:D2") }
+        assertNotNull("The independent rear-right dryer must appear in the overview", position)
+        onMain { tap(room, requireNotNull(position).x, position.y) }
+        assertNull("An unbound placement must stay noninteractive", selected.get())
+        assertTrue(errors.get().isEmpty())
+        assertSurfaceContainsRenderedGeometry(room, "native-liuyuan-preview-synthetic")
+    }
+
+    private fun withRoom(scene: RoomScene = RoomScene.GUIYUAN,
+                         test: (ActivityScenario<MainActivity>, LaundryRoomView, AtomicReference<List<String>>) -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val errors = AtomicReference<List<String>>(emptyList())
             lateinit var room: LaundryRoomView
             lateinit var observer: LifecycleEventObserver
             scenario.onActivity { activity ->
-                room = LaundryRoomView(activity).apply {
+                room = LaundryRoomView(activity, roomScene = scene).apply {
                     onRendererError = { errors.set(errors.get() + it) }
                     setPerformanceMode(PerformanceMode.AUTO)
                     setMachines(originalMachines())
