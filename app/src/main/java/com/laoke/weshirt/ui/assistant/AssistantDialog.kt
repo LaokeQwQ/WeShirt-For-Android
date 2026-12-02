@@ -7,12 +7,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.background
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
@@ -22,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import com.laoke.weshirt.ui.EmptyPanel
@@ -29,7 +24,6 @@ import com.laoke.weshirt.ui.SessionRestoringPanel
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
-import com.laoke.weshirt.ui.NativeMarkdown
 import com.laoke.weshirt.ui.user.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -68,13 +62,13 @@ private data class AssistantConfirmation(val title: String, val message: String,
 @Composable private fun AssistantFeature(state: AppState, vm: AppViewModel, initialSkill: String?, embedded: Boolean, close: () -> Unit) {
     val session = rememberUserFeatureSession(state, vm)
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     val snapshot = state.assistant.takeIf { it.scope?.origin == state.endpoint && it.scope?.userId == state.profile?.id } ?: AssistantSnapshot()
     val panels = snapshot.panels
     var status by remember(session) { mutableStateOf(panels["status"]?.data) }
-    val conversationId = remember(session) { java.util.UUID.randomUUID().toString() }
+    var conversationId by remember(session) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var messages by remember(session) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var historyOpen by remember(session) { mutableStateOf(false) }
-    var intro by remember(session) { mutableStateOf(false) }
     var skills by remember(session) { mutableStateOf(panels["skills"]?.data?.optJSONArray("skills")?.objects().orEmpty()) }
     var preferences by remember(session) { mutableStateOf(panels["preferences"]?.data) }
     var contextInfo by remember(session) { mutableStateOf<JSONObject?>(null) }
@@ -105,8 +99,13 @@ private data class AssistantConfirmation(val title: String, val message: String,
         (input.isNotBlank() || photo != null) && input.length <= 1000 && !session.busy
     val conversationScroll = rememberLazyListState()
     val featureScroll = key(tab) { rememberLazyListState() }
+    val historyPanelNames = setOf("history")
 
-    fun load() { vm.preloadAssistant(force = true, names = if (historyOpen) AssistantPreloader.NAMES else AssistantPreloader.OPEN_PANELS) }
+    fun load() { vm.preloadAssistant(force = true, names = AssistantPreloader.OPEN_PANELS) }
+    fun refreshOpenHistory() {
+        vm.invalidateAssistant(historyPanelNames)
+        if (historyOpen) vm.preloadAssistant(force = true, names = historyPanelNames)
+    }
     fun updated(vararg names: String, acceptLocal: Boolean = true) {
         val keys = names.toSet()
         if (acceptLocal) keys.forEach { name ->
@@ -135,11 +134,6 @@ private data class AssistantConfirmation(val title: String, val message: String,
         updated("memory")
     } }
     LaunchedEffect(session) { vm.preloadAssistant() }
-    LaunchedEffect(session) {
-        intro = true
-        delay(840)
-        intro = false
-    }
     LaunchedEffect(session, initialSkill) {
         if (!initialSkill.isNullOrBlank()) {
             val incoming = ShareLinks.ticket(initialSkill, "skill")
@@ -157,6 +151,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
 
     fun send() {
         if (!canSend || session.busy) return
+        focus.clearFocus()
         val submitted = input.trim()
         val attached = photo
         val displayQuestion = if (attached == null) submitted else
@@ -180,7 +175,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 contextInfo = data.optJSONObject("context")
                 status = JSONObject(status?.toString() ?: "{}").put("usage", data.optJSONObject("usage"))
                 draftQuestion = null; draftReply = ""; streamInterrupted = false
-                vm.invalidateAssistant(setOf("history"))
+                refreshOpenHistory()
                 updated("status")
                 if (input.trim() == submitted) input = ""
                 if (photo === attached) photo = null
@@ -193,8 +188,11 @@ private data class AssistantConfirmation(val title: String, val message: String,
                     updated("status", acceptLocal = false)
                     return@run
                 }
-                draftReply = partial.toString(); streamInterrupted = true
-                // Reconcile spent quota after provider failure; keep the typed question intact.
+                draftReply = partial.toString()
+                streamInterrupted = draftReply.isNotBlank() || (failure as? ApiException)?.status !in 400..499
+                if (!streamInterrupted) draftQuestion = null
+                // An interrupted provider response may have saved history; refresh only when the user has it open.
+                refreshOpenHistory()
                 updated("status", acceptLocal = false)
                 throw failure
             } finally { streaming = false }
@@ -212,7 +210,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
     val headerActions: @Composable RowScope.() -> Unit = {
         IconButton(onClick = {
             historyOpen = true
-            vm.preloadAssistant(force = true, names = setOf("history"))
+            vm.preloadAssistant(force = true, names = historyPanelNames)
         }, modifier = Modifier.testTag("assistant-open-history")) { Icon(Icons.Outlined.History, "查看聊天记录") }
         IconButton(onClick = ::load, enabled = !session.busy) { Icon(Icons.Outlined.Refresh, "刷新助手资料") }
     }
@@ -229,6 +227,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 }
                 if (embedded) headerActions()
             }
+            val welcome = tab == 0 && messages.isEmpty() && draftQuestion == null
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("assistant-conversation"),
                 state = if (tab == 0) conversationScroll else featureScroll,
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -238,49 +237,40 @@ private data class AssistantConfirmation(val title: String, val message: String,
                     AssistantPanelFeedback("status", statusPanel, "助手状态") { vm.preloadAssistant(force = true, names = setOf("status")) }
                 }
                 status?.let { info -> item {
-                    Card(Modifier.fillMaxWidth().testTag("assistant-status-card")) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(info.str("buildingName", "当前住宿楼"), style = MaterialTheme.typography.titleMedium)
-                        Text("今日剩余 ${usage?.optInt("dailyRemaining") ?: 0} / ${usage?.optInt("dailyLimit") ?: 0} 次", style = MaterialTheme.typography.bodySmall)
-                        when {
-                            !info.optBoolean("ready") -> Text("AI 助手尚未开放，管理员完成模型配置后即可提问。", color = MaterialTheme.colorScheme.tertiary)
-                            info.str("dormBuilding").isBlank() -> Text("请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。")
-                            (usage?.optInt("dailyRemaining") ?: 0) <= 0 -> Text("今日额度已用完，明天再来；看板仍可正常查询。")
-                            usage?.optInt("minuteRemaining", 1) == 0 -> Text("提问较频繁，请稍等一分钟后重试。")
-                        }
-                    } }
+                    val statusMessage = when {
+                        !info.optBoolean("ready") -> "AI 助手尚未开放，管理员完成模型配置后即可提问。"
+                        info.str("dormBuilding").isBlank() -> "请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。"
+                        (usage?.optInt("dailyRemaining") ?: 0) <= 0 -> "今日额度已用完，明天再来。"
+                        usage?.optInt("minuteRemaining", 1) == 0 -> "提问较频繁，请稍等一分钟后重试。"
+                        else -> "今日剩余 ${usage?.optInt("dailyRemaining")} / ${usage?.optInt("dailyLimit")} 次"
+                    }
+                    Text(statusMessage, Modifier.testTag("assistant-status-card"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } }
                 when (tab) {
                     0 -> {
                         if(contextInfo?.optBoolean("compressed")==true)item{Text("较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",style=MaterialTheme.typography.bodySmall)}
-                        if (messages.isEmpty() && draftQuestion == null) item {
-                            Text("可以问我哪台机器空闲，或查询你的登记、历史记录和洗衣时间。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (welcome) item("assistant-welcome") {
+                            AssistantWelcome(state.profile?.nick, Modifier.fillParentMaxHeight(.78f))
                         }
                         itemsIndexed(messages) { index, message ->
                             val mine = message.str("role") == "user"
-                            Card(Modifier.fillMaxWidth().testTag("assistant-message:$index"), colors = CardDefaults.cardColors(containerColor = if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(if (mine) "你" else "洗衣助手", style = MaterialTheme.typography.labelSmall)
-                                    if (mine) Text(message.str("content")) else NativeMarkdown(message.str("content"))
-                                    TextButton(onClick = { copyFeatureText(context, message.str("content")); vm.message("已复制") }) { Text("复制") }
-                                }
-                            }
+                            AssistantMessage(mine, message.str("content"), Modifier.testTag("assistant-message:$index"))
                         }
                         draftQuestion?.let { question ->
-                            item("stream-question") { Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("你 · 本次提问", style = MaterialTheme.typography.labelSmall); Text(question) }
-                            } }
-                            item("stream-answer") { Card(Modifier.fillMaxWidth().testTag("assistant-stream-answer"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("洗衣助手", style = MaterialTheme.typography.labelSmall)
-                                    if (draftReply.isNotBlank()) NativeMarkdown(draftReply) else Text(if (streaming) "正在思考…" else "本次回答未完成")
-                                    Text(if (streamInterrupted) "回答已中断，以上内容尚未确认保存。可打开聊天记录确认。" else "正在生成回答…", style = MaterialTheme.typography.bodySmall)
+                            item("stream-question") { AssistantMessage(true, question) }
+                            item("stream-answer") {
+                                AssistantMessage(false, draftReply.ifBlank { if (streaming) "正在思考…" else "本次回答未完成" },
+                                    Modifier.testTag("assistant-stream-answer")) {
+                                    if (streamInterrupted) Text("回答已中断，可打开聊天记录查看是否保存。",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (streaming) TextButton(onClick = {
                                         session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
+                                        refreshOpenHistory()
                                         updated("status", acceptLocal = false)
                                     }, modifier = Modifier.testTag("assistant-stop-stream")) { Text("停止生成") }
-                                    else if (draftReply.isNotBlank()) TextButton(onClick = { copyFeatureText(context, draftReply); vm.message("已复制部分回答") }) { Text("复制部分回答") }
                                 }
-                            } }
+                            }
                         }
                     }
                     1 -> {
@@ -390,17 +380,6 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 session = session, conversationId = conversationId,
             )
         }
-        AnimatedVisibility(intro, modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(220)) + scaleIn(tween(260), initialScale = .86f), exit = fadeOut(tween(220))) {
-            // This badge is decorative. A Material Surface would intercept taps on the screen beneath it.
-            val colors = MaterialTheme.colorScheme
-            Row(Modifier.testTag("assistant-intro").background(colors.primaryContainer, MaterialTheme.shapes.extraLarge)
-                .padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.AutoAwesome, null, tint = colors.onPrimaryContainer)
-                Text("洗衣助手", color = colors.onPrimaryContainer, style = MaterialTheme.typography.titleMedium)
-            }
-        }
         }
     }
     if (historyOpen) UserFeatureDialog("聊天记录", { historyOpen = false }) { padding ->
@@ -408,15 +387,10 @@ private data class AssistantConfirmation(val title: String, val message: String,
         val messagesByTime = history?.data?.optJSONArray("messages")?.objects().orEmpty()
         LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("assistant-history-page"),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { AssistantPanelFeedback("history", history, "聊天记录") { vm.preloadAssistant(force = true, names = setOf("history")) } }
-            if (history?.data != null && messagesByTime.isEmpty()) item { Text("暂无聊天记录") }
+            item { AssistantPanelFeedback("history", history ?: AssistantPanel(loading = true), "聊天记录") { vm.preloadAssistant(force = true, names = historyPanelNames) } }
+            if (history?.data != null && !history.loading && history.error == null && messagesByTime.isEmpty()) item { Text("暂无聊天记录") }
             items(messagesByTime) { message ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (message.str("role") == "user") "你" else "洗衣助手", style = MaterialTheme.typography.labelMedium)
-                        if (message.str("role") == "user") Text(message.str("content")) else NativeMarkdown(message.str("content"))
-                    }
-                }
+                AssistantMessage(message.str("role") == "user", message.str("content"))
             }
             if (messagesByTime.isNotEmpty()) item {
                 TextButton(enabled = !session.busy, onClick = {
@@ -424,6 +398,12 @@ private data class AssistantConfirmation(val title: String, val message: String,
                         session.run {
                             request("/api/assistant/history", "DELETE")
                             messages = emptyList()
+                            contextInfo = null
+                            draftQuestion = null
+                            draftReply = ""
+                            streamBuffer.clear()
+                            streamInterrupted = false
+                            conversationId = java.util.UUID.randomUUID().toString()
                             vm.acceptAssistantPanel("history", JSONObject().put("messages", org.json.JSONArray()))
                         }
                     }

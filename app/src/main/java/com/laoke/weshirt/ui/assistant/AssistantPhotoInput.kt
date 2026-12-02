@@ -8,7 +8,7 @@ import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -72,7 +72,7 @@ internal fun AssistantPhotoInput(session: UserFeatureSession, scopeKey: String, 
         }) { actions ->
         Box {
             IconButton(onClick = actions.toggle, enabled = actions.enabled, modifier = Modifier.testTag("assistant-photo-input")) {
-                Icon(Icons.Outlined.AddPhotoAlternate, "添加照片")
+                Icon(Icons.Outlined.Add, "添加照片")
             }
             DropdownMenu(expanded = actions.expanded, onDismissRequest = actions.close) {
                 DropdownMenuItem(text = { Text("相机拍照") }, onClick = actions.photo, enabled = actions.enabled)
