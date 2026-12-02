@@ -1,0 +1,22 @@
+material {
+    name : "room-glass",
+    shadingModel : lit,
+    blending : transparent,
+    depthWrite : false,
+    doubleSided : true,
+    requires : [ color ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec3 normal = getWorldGeometricNormalVector();
+        float incidence = abs(dot(normal, getWorldViewVector()));
+        float rim = pow(1.0 - clamp(incidence, 0.0, 1.0), 2.0);
+        float reflection = max(0.0, dot(normal, normalize(vec3(-0.55, 0.82, 0.15))));
+        float alpha = 0.065 + 0.26 * rim + 0.11 * pow(reflection, 4.0);
+        material.baseColor = vec4(getColor().rgb * alpha, alpha);
+        material.roughness = 0.25;
+        material.metallic = 0.0;
+    }
+}

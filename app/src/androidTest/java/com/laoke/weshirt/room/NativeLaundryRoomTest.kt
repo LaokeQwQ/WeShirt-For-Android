@@ -43,7 +43,7 @@ class NativeLaundryRoomTest {
         assertNull("Native renderer reported an error", initial.failureEvent)
         assertTrue("The real Filament engine must exist", initial.engineReady)
         assertTrue("A real Surface swap chain must exist", initial.surfaceReady)
-        assertEquals("Both lit and unlit materials must compile", 2, initial.materialCount)
+        assertEquals("Opaque, glow, perforated steel and glass materials must compile", 4, initial.materialCount)
         assertEquals(9, initial.machineCount)
         assertTrue("Room meshes must be uploaded", initial.meshCount >= 10)
         assertTrue(errors.get().isEmpty())
