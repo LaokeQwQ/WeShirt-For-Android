@@ -23,7 +23,7 @@ class RoomGeometryTest {
         assertEquals(listOf("D1", "1", "2", "3", "4"), right.map { it.slot })
         assertEquals(listOf("D2", "7", "6", "5"), left.map { it.slot })
         assertEquals(listOf(2.7f, 1.65f, .6f, -.45f, -1.5f), right.map { it.z })
-        assertEquals(listOf(2.7f, 1.65f, .6f, -.45f), left.map { it.z })
+        assertEquals(listOf(2.40f, 1.35f, .30f, -.75f), left.map { it.z })
         RoomLayout.slots.forEach { position ->
             assertEquals(1.42f, abs(position.x), 0f)
             assertTrue("All machine doors must face the same central aisle", abs(position.doorCenter.x) < abs(position.x))
@@ -165,6 +165,17 @@ class RoomGeometryTest {
             val frontPanel = firstSurface(meshes, Ray(Vec3(.29, .53, 1.2), Vec3(0.0, 0.0, -1.0)))
             assertTrue("The drum must be recessed at least 15 cm behind the front panel", cavity - frontPanel > .15)
             assertEquals("The drum back must close the cavity inside the cabinet", 1.089, cavity, .005)
+        }
+    }
+
+    @Test fun theCabinetFrontContinuesToTheOutsideEdge() {
+        for (dryer in listOf(false, true)) {
+            val slot = RoomSlot("machine", 0f, 0f, dryer = dryer)
+            val enamel = requireNotNull(RoomGeometry.machineBodies(listOf(slot))[RoomMaterial.ENAMEL])
+            for (x in listOf(-.33, .33)) for (y in listOf(.12, .53, .76)) {
+                val distance = firstSurface(listOf(enamel), Ray(Vec3(x, y, 1.2), Vec3(0.0, 0.0, -1.0)))
+                assertEquals("Front edge must be closed at x=$x, y=$y", .875, distance, .004)
+            }
         }
     }
 

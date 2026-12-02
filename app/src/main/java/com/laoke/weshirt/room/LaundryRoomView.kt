@@ -607,7 +607,7 @@ class LaundryRoomView @JvmOverloads constructor(context: Context, attrs: Attribu
         queueMaterialCompilation(e, lit, LIT_VARIANTS)
         queueMaterialCompilation(e, unlit, 0)
         queueMaterialCompilation(e, drum, LIT_VARIANTS)
-        queueMaterialCompilation(e, glass, Material.UserVariantFilterBit.DIRECTIONAL_LIGHTING)
+        queueMaterialCompilation(e, glass, 0)
         e.flush()
     }
 

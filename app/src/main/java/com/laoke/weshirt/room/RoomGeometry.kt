@@ -72,10 +72,10 @@ internal object RoomLayout {
         RoomSlot("2", 1.42f, .6f, yaw = (-Math.PI / 2).toFloat()),
         RoomSlot("3", 1.42f, -.45f, yaw = (-Math.PI / 2).toFloat()),
         RoomSlot("4", 1.42f, -1.5f, yaw = (-Math.PI / 2).toFloat()),
-        RoomSlot("D2", -1.42f, 2.7f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("7", -1.42f, 1.65f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("6", -1.42f, .6f, yaw = (Math.PI / 2).toFloat()),
-        RoomSlot("5", -1.42f, -.45f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("D2", -1.42f, 2.40f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("7", -1.42f, 1.35f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("6", -1.42f, .30f, yaw = (Math.PI / 2).toFloat()),
+        RoomSlot("5", -1.42f, -.75f, yaw = (Math.PI / 2).toFloat()),
     )
 
     fun isSurveyedLayout(positions: List<RoomSlot>): Boolean = positions.all { position ->
@@ -210,10 +210,7 @@ internal object RoomGeometry {
         metal.box(-1.29f, .43f, 4.02f, .14f, .035f, .32f, rgb(0x9DA6B0))
         val spareTap = MeshBuilder().apply { spareFaucet(1.08f) }.build()
         metal.append(spareTap, RoomSlot("spare-tap", -2.015f, 3.15f, yaw = (Math.PI / 2).toFloat()))
-        // Small corner sink and waste bin complete the same entrance facilities.
-        paint.box(-1.77f, .73f, -1.43f, .45f, .09f, .48f, rgb(0xD8DCDD))
-        metal.box(-1.89f, .91f, -1.43f, .025f, .27f, .025f, pipe)
-        metal.box(-1.82f, 1.04f, -1.43f, .17f, .025f, .025f, pipe)
+        // Waste bin by the entrance.
         metal.cylinder(-1.02f, .17f, 3.66f, .13f, .34f, rgb(0x37414A), axisZ = false, segments = 16)
         // Long notice text belongs to the native detail sheet, not a 3D texture.
         for (z in listOf(.32f, .84f)) {
@@ -225,8 +222,6 @@ internal object RoomGeometry {
         for (x in listOf(1.36f, 1.88f)) for (z in listOf(3.56f, 3.88f)) metal.box(x, .39f, z, .025f, .78f, .025f, pipe)
         for (y in listOf(.13f, .39f, .65f)) for (i in 0..4) metal.box(1.62f, y, 3.56f + i * .08f, .55f, .016f, .018f, pipe)
         for (i in 0..3) paint.ellipsoid(1.44f + (i % 2) * .24f, .19f + (i / 2) * .26f, 3.70f, .085f, .045f, .14f, rgb(if (i % 2 == 0) 0xC9C5B8 else 0x4C5966))
-        metal.box(-1.87f, .62f, -1.35f, .025f, 1.22f, .025f, rgb(0x9BA7A8))
-        paint.box(-1.78f, .035f, -1.35f, .32f, .05f, .15f, rgb(0x6C7976))
         return mapOf(RoomMaterial.PAINT to paint.build(), RoomMaterial.METAL to metal.build(), RoomMaterial.GLOW to glow.build())
     }
 
@@ -246,7 +241,7 @@ internal object RoomGeometry {
             // behind the old ring made open machines look like a flat appliance icon.
             body.beveledBox(0f, height / 2 + .025f, 0f, .68f, height - .05f, .65f, .018f, enamel, front = false)
             body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(0xF5F6F3))
-            body.panelWithHole(-.315f, .315f, .17f, height - .155f, 0f, .53f, radius + .026f, .327f, enamel)
+            body.panelWithHole(-.333f, .333f, .057f, height - .007f, 0f, .53f, radius + .026f, .325f, enamel)
             body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, rgb(0xE1E5E4))
             body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(if (slot.dryer) 0xBFC8CB else 0xE5E9E8))
 
@@ -593,8 +588,8 @@ internal class MeshBuilder(textured: Boolean = false) {
         fun point(p: Pair<Double, Double>, at: Double) = Vec3(p.first, p.second, at)
         for (index in outer.indices) {
             val next = (index + 1) % outer.size
-            quad(point(outer[index], back), point(outer[next], back), point(outer[next], shoulder), point(outer[index], shoulder), color)
-            quad(point(outer[index], shoulder), point(outer[next], shoulder), point(inner[next], nose), point(inner[index], nose), color)
+            quad(point(outer[index], back), point(outer[index], shoulder), point(outer[next], shoulder), point(outer[next], back), color)
+            quad(point(outer[index], shoulder), point(inner[index], nose), point(inner[next], nose), point(outer[next], shoulder), color)
             triangle(Vec3(x.toDouble(), y.toDouble(), back), point(outer[next], back), point(outer[index], back), color)
             if (front) triangle(Vec3(x.toDouble(), y.toDouble(), nose), point(inner[index], nose), point(inner[next], nose), color)
         }
