@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.laoke.weshirt.ui.social
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,8 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -96,70 +98,72 @@ private data class PickupConfirmation(val title: String, val message: String, va
             while (true) { delay(30_000); now = System.currentTimeMillis(); if (contact == null && activeThread == null && invite == null && preview == null) load(true) }
         }
     }
-    UserFeatureDialog("朋友与代取", close, actions = { IconButton(onClick = { load() }, enabled = !session.busy) { Icon(Icons.Outlined.Refresh, "刷新协作信息") } }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item { FeatureError(session) }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(enabled = !session.busy, onClick = { makeInvite("friend") }) { Text("我的二维码") }
-                        OutlinedButton(enabled = !session.busy, onClick = { makeInvite("share") }) { Text("分享看板") }
-                        OutlinedButton(enabled = !session.busy && scannerSession == null, onClick = { scannerSession = session; scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("扫描 WeShirt 个人二维码").setBeepEnabled(false).setOrientationLocked(false)) }) { Text("扫码添加") }
-                    }
-                    OutlinedTextField(inviteInput, { inviteInput = it.take(12_000) }, label = { Text("邀请链接或扫码内容") }, maxLines = 3, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
-                    TextButton(enabled = !session.busy && inviteInput.isNotBlank(), onClick = { previewInvite(inviteInput) }) { Text("打开邀请") }
-                    Text("扫码后需确认添加好友；分享看板不会自动添加好友。邀请链接 24 小时有效。", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            if (initialPickupTaskId != null) {
-                val task = state.tasks.find { it.id == initialPickupTaskId && !it.done && !it.isArchived(now) && !it.isExpired(now) }
-                item { Text("请好友代取 · ${task?.name ?: "登记已更新"}", style = MaterialTheme.typography.titleMedium) }
-                if (task != null) {
-                    item { Text("选择方便帮忙的好友，确认后会通知对方。请等机器结束后再取衣。", style = MaterialTheme.typography.bodySmall) }
-                    if (friends.none { !it.optBoolean("blocked") }) item { Text("还没有可邀请的好友，先扫码添加朋友。") }
-                    items(friends.filterNot { it.optBoolean("blocked") }, key = { "pickup.friend.${it.str("id")}" }) { friend ->
-                        OutlinedButton(enabled = !session.busy, onClick = {
-                            confirmation = PickupConfirmation("请 ${friend.str("nick")} 代取？", "机器：${task.name}\n会发送通知，等待好友接受后再协作取衣。") {
-                                session.run(refresh = true) {
-                                    val response = request("/api/social/pickup", "POST", JSONObject().put("friendId", friend.str("id")).put("taskId", task.id))
-                                    readSocial()
-                                    vm.message(if (response.optBoolean("notified")) "代取请求已发送" else "请求已保存，好友可在站内查看")
-                                }
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("请 ${friend.str("nick")} 帮忙") }
-                    }
-                }
-            }
-            item { Text("我的好友", style = MaterialTheme.typography.titleLarge) }
-            if (friends.isEmpty()) item { Text("还没有好友，把你的个人二维码分享给室友吧。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(friends, key = { "friend.${it.str("id")}" }) { friend ->
-                Card(Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FeatureAvatar(friend.str("nick", "朋友"), friend.str("avatarUrl"), state)
-                    Column(Modifier.weight(1f)) { Text(friend.str("nick", "朋友"), style = MaterialTheme.typography.titleMedium); if (friend.optBoolean("blocked")) Text("已屏蔽", style = MaterialTheme.typography.bodySmall) }
-                    if (!friend.optBoolean("blocked")) TextButton(onClick = { contact = friend.str("id") }, enabled = !session.busy) { Text("联系 TA") }
-                } }
-            }
-            item { Text("衣物联系", style = MaterialTheme.typography.titleLarge) }
-            if (threads.isEmpty()) item { Text("暂时没有会话。联系使用者时先发送固定说明，对方接受后开启双向聊天。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(threads, key = { "thread.${it.str("id")}" }) { thread ->
-                Card(onClick = { activeThread = thread }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val peer = thread.optJSONObject("peer")
-                            FeatureAvatar(peer?.str("nick", "同学").orEmpty(), peer?.str("avatarUrl").orEmpty(), state)
-                            Text(peer?.str("nick", "同学").orEmpty(), style = MaterialTheme.typography.titleMedium)
+    UserFeatureDialog("朋友与代取", close) { padding ->
+        PullToRefreshBox(isRefreshing = session.busy, onRefresh = { load() }, modifier = Modifier.fillMaxSize().padding(padding)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                item { FeatureError(session) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(enabled = !session.busy, onClick = { makeInvite("friend") }) { Text("我的二维码") }
+                            OutlinedButton(enabled = !session.busy, onClick = { makeInvite("share") }) { Text("分享看板") }
+                            OutlinedButton(enabled = !session.busy && scannerSession == null, onClick = { scannerSession = session; scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("扫描 WeShirt 个人二维码").setBeepEnabled(false).setOrientationLocked(false)) }) { Text("扫码添加") }
                         }
-                        Text(when (thread.str("state")) { "pending" -> if (thread.optBoolean("incoming")) "等待你的确认" else "等待对方确认"; "accepted" -> "可聊天"; "rejected" -> "已拒绝"; "blocked" -> "已屏蔽"; else -> "状态待刷新" }, style = MaterialTheme.typography.labelMedium, color = if (thread.str("state") == "pending" && thread.optBoolean("incoming")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(thread.str("lastMessage").ifBlank { thread.str("requestText") }, maxLines = 3)
+                        OutlinedTextField(inviteInput, { inviteInput = it.take(12_000) }, label = { Text("邀请链接或扫码内容") }, maxLines = 3, enabled = !session.busy, modifier = Modifier.fillMaxWidth())
+                        TextButton(enabled = !session.busy && inviteInput.isNotBlank(), onClick = { previewInvite(inviteInput) }) { Text("打开邀请") }
+                        Text("扫码后需确认添加好友；分享看板不会自动添加好友。邀请链接 24 小时有效。", style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                if (initialPickupTaskId != null) {
+                    val task = state.tasks.find { it.id == initialPickupTaskId && !it.done && !it.isArchived(now) && !it.isExpired(now) }
+                    item { Text("请好友代取 · ${task?.name ?: "登记已更新"}", style = MaterialTheme.typography.titleMedium) }
+                    if (task != null) {
+                        item { Text("选择方便帮忙的好友，确认后会通知对方。请等机器结束后再取衣。", style = MaterialTheme.typography.bodySmall) }
+                        if (friends.none { !it.optBoolean("blocked") }) item { Text("还没有可邀请的好友，先扫码添加朋友。") }
+                        items(friends.filterNot { it.optBoolean("blocked") }, key = { "pickup.friend.${it.str("id")}" }) { friend ->
+                            OutlinedButton(enabled = !session.busy, onClick = {
+                                confirmation = PickupConfirmation("请 ${friend.str("nick")} 代取？", "机器：${task.name}\n会发送通知，等待好友接受后再协作取衣。") {
+                                    session.run(refresh = true) {
+                                        val response = request("/api/social/pickup", "POST", JSONObject().put("friendId", friend.str("id")).put("taskId", task.id))
+                                        readSocial()
+                                        vm.message(if (response.optBoolean("notified")) "代取请求已发送" else "请求已保存，好友可在站内查看")
+                                    }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("请 ${friend.str("nick")} 帮忙") }
+                        }
+                    }
+                }
+                item { Text("我的好友", style = MaterialTheme.typography.titleLarge) }
+                if (friends.isEmpty()) item { Text("还没有好友，把你的个人二维码分享给室友吧。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(friends, key = { "friend.${it.str("id")}" }) { friend ->
+                    Card(Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FeatureAvatar(friend.str("nick", "朋友"), friend.str("avatarUrl"), state)
+                        Column(Modifier.weight(1f)) { Text(friend.str("nick", "朋友"), style = MaterialTheme.typography.titleMedium); if (friend.optBoolean("blocked")) Text("已屏蔽", style = MaterialTheme.typography.bodySmall) }
+                        if (!friend.optBoolean("blocked")) TextButton(onClick = { contact = friend.str("id") }, enabled = !session.busy) { Text("联系 TA") }
+                    } }
+                }
+                item { Text("衣物联系", style = MaterialTheme.typography.titleLarge) }
+                if (threads.isEmpty()) item { Text("暂时没有会话。联系使用者时先发送固定说明，对方接受后开启双向聊天。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(threads, key = { "thread.${it.str("id")}" }) { thread ->
+                    Card(onClick = { activeThread = thread }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val peer = thread.optJSONObject("peer")
+                                FeatureAvatar(peer?.str("nick", "同学").orEmpty(), peer?.str("avatarUrl").orEmpty(), state)
+                                Text(peer?.str("nick", "同学").orEmpty(), style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(when (thread.str("state")) { "pending" -> if (thread.optBoolean("incoming")) "等待你的确认" else "等待对方确认"; "accepted" -> "可聊天"; "rejected" -> "已拒绝"; "blocked" -> "已屏蔽"; else -> "状态待刷新" }, style = MaterialTheme.typography.labelMedium, color = if (thread.str("state") == "pending" && thread.optBoolean("incoming")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(thread.str("lastMessage").ifBlank { thread.str("requestText") }, maxLines = 3)
+                        }
+                    }
+                }
+                item { Text("收到的代取请求", style = MaterialTheme.typography.titleLarge) }
+                if (received.isEmpty()) item { Text("暂时没有收到的请求。") }
+                items(received, key = { "received.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, true, ::respond) }
+                item { Text("发出的代取请求", style = MaterialTheme.typography.titleLarge) }
+                if (sent.isEmpty()) item { Text("暂时没有发出的请求。在「我的洗衣」选择未取任务，即可请好友帮忙。") }
+                items(sent, key = { "sent.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, false, ::respond) }
             }
-            item { Text("收到的代取请求", style = MaterialTheme.typography.titleLarge) }
-            if (received.isEmpty()) item { Text("暂时没有收到的请求。") }
-            items(received, key = { "received.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, true, ::respond) }
-            item { Text("发出的代取请求", style = MaterialTheme.typography.titleLarge) }
-            if (sent.isEmpty()) item { Text("暂时没有发出的请求。在「我的洗衣」选择未取任务，即可请好友帮忙。") }
-            items(sent, key = { "sent.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, false, ::respond) }
         }
     }
     preview?.let { data -> AlertDialog(onDismissRequest = { if (!session.busy) { preview = null; previewTicket = null } }, title = { Text(if (data.str("kind") == "share") "一起使用 WeShirt" else "确认添加好友") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { Text("${data.str("nick", "同学")}${if (data.str("kind") == "share") " 向你分享了洗衣房看板。" else " 邀请你成为好友，方便互相代取衣物。"}"); FeatureError(session) } }, dismissButton = { TextButton(enabled = !session.busy, onClick = { preview = null; previewTicket = null }) { Text("取消") } }, confirmButton = {

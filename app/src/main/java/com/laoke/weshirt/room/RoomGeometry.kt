@@ -246,7 +246,7 @@ internal object RoomGeometry {
         return mapOf(RoomMaterial.PAINT to paint.build(), RoomMaterial.METAL to metal.build(), RoomMaterial.GLOW to glow.build())
     }
 
-    fun machineBodies(positions: List<RoomSlot> = RoomLayout.slots, scene: RoomScene = RoomScene.GUIYUAN): Map<RoomMaterial, MeshData> {
+    fun machineBodies(positions: List<RoomSlot> = RoomLayout.slots): Map<RoomMaterial, MeshData> {
         val paint = MeshBuilder()
         val metal = MeshBuilder()
         val steel = MeshBuilder()
@@ -257,25 +257,23 @@ internal object RoomGeometry {
             val paddles = MeshBuilder()
             val height = if (slot.dryer) 1.02f else .95f
             val radius = if (slot.dryer) .23f else .205f
-            val preview = scene == RoomScene.LIUYUAN
-            val enamel = rgb(if (slot.dryer) 0xE1E4E3 else 0xF0F2F0)
-            // The cabinet is genuinely hollow at the door. A solid white box
-            // behind the old ring made open machines look like a flat appliance icon.
+            val enamel = rgb(if (slot.dryer) 0x3B4757 else 0x27313F)
+            // The cabinet stays open behind the porthole, all the way to the drum.
             body.beveledBox(0f, height / 2 + .025f, 0f, .68f, height - .05f, .65f, .018f, enamel, front = false)
-            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(0xF5F6F3))
+            body.beveledBox(0f, height + .006f, -.005f, .69f, .045f, .67f, .012f, rgb(if (slot.dryer) 0x475464 else 0x35404F))
             body.panelWithHole(-.336f, .336f, .052f, height - .006f, 0f, .53f, radius + .019f, .325f, enamel)
-            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, rgb(0xE1E5E4))
-            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(if (slot.dryer) 0xBFC8CB else 0xE5E9E8))
+            body.beveledBox(0f, .105f, .326f, .63f, .13f, .035f, .008f, enamel)
+            body.beveledBox(0f, height - .102f, .327f, .635f, .154f, .045f, .009f, rgb(0x141B25))
 
             // Recognisable controls: detergent drawer, rotary program dial,
             // recessed display and a separate start button. No invented countdown.
-            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0xC9D0D1))
+            body.beveledBox(-.218f, height - .102f, .356f, .155f, .066f, .019f, .005f, rgb(0x42505C))
             body.box(-.218f, height - .105f, .369f, .123f, .004f, .006f, rgb(0x74838B))
             detail.cylinder(-.045f, height - .102f, .364f, .044f, .031f, rgb(0xAEBAC1), segments = 24)
             body.cylinder(-.045f, height - .102f, .383f, .034f, .007f, rgb(0xE4E8E7), segments = 24)
             body.box(-.045f, height - .077f, .389f, .004f, .014f, .006f, rgb(0x44515C))
             body.beveledBox(.123f, height - .101f, .356f, .191f, .072f, .017f, .005f,
-                rgb(if (preview && !slot.dryer) 0x243943 else 0x182A34))
+                rgb(0x182A34))
             body.cylinder(.267f, height - .101f, .361f, .021f, .018f, rgb(0x697C85), segments = 16)
 
             val drum = MeshBuilder(textured = true).apply { drumInterior(radius) }.build()
@@ -339,11 +337,11 @@ internal object RoomGeometry {
         val paint = MeshBuilder()
         val metal = MeshBuilder()
         val glow = MeshBuilder()
-        val wall = rgb(0xD5CBB9)
-        val floor = rgb(0xCFC2AA)
-        val grout = rgb(0xAFA18A)
-        val wallGrout = rgb(0xC6BAA5)
-        val frame = rgb(0x293239)
+        val wall = rgb(0xBCAC88)
+        val floor = rgb(0xAC966E)
+        val grout = rgb(0x786949)
+        val wallGrout = rgb(0x8C8068)
+        val frame = rgb(0x101418)
         val width = 3.44f
         val depth = 5.94f
         val back = RoomUtilityLayout.liuyuanRearWall
@@ -363,10 +361,10 @@ internal object RoomGeometry {
             paint.box(x - side * .016f, .076f, center, .027f, .15f, depth, rgb(0xBAAF9D))
         }
         paint.face(Vec3(-1.72, 2.59, back.toDouble()), Vec3(1.72, 2.59, back.toDouble()),
-            Vec3(1.72, 2.59, entrance.toDouble()), Vec3(-1.72, 2.59, entrance.toDouble()), rgb(0xD9D7CA))
+            Vec3(1.72, 2.59, entrance.toDouble()), Vec3(-1.72, 2.59, entrance.toDouble()), rgb(0x4A4E56))
         for (z in listOf(.14f, 2.13f)) {
-            paint.box(.14f, 2.545f, z, .56f, .05f, .39f, rgb(0xE6E4DA))
-            glow.box(.14f, 2.515f, z, .47f, .015f, .30f, rgb(0xFAF4DE))
+            paint.box(.14f, 2.545f, z, .56f, .05f, .39f, rgb(0x3A4048))
+            glow.box(.14f, 2.515f, z, .47f, .015f, .30f, rgb(0xFFF4E2))
         }
 
         val windowCenter = RoomUtilityLayout.liuyuanWindowCenter
@@ -830,6 +828,16 @@ internal class MeshBuilder(textured: Boolean = false) {
         for (i in 0 until segments) {
             val a = i * Math.PI * 2 / segments; val b = (i + 1) * Math.PI * 2 / segments
             quad(point(a, inner), point(a, outer), point(b, outer), point(b, inner), color)
+        }
+    }
+
+    fun tube(x: Float, y: Float, z: Float, radius: Float, depth: Float, color: FloatArray, segments: Int) {
+        fun point(angle: Double, offset: Double) = Vec3(x + cos(angle) * radius, y + sin(angle) * radius, z + offset)
+        val half = depth / 2.0
+        for (i in 0 until segments) {
+            val a = i * Math.PI * 2 / segments
+            val b = (i + 1) * Math.PI * 2 / segments
+            quad(point(b, -half), point(a, -half), point(a, half), point(b, half), color)
         }
     }
 

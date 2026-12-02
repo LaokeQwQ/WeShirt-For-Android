@@ -316,7 +316,7 @@ class LaundryRoomView @JvmOverloads constructor(
                     environmentGeometry().forEach { (kind, geometry) -> environmentMeshes += createMesh(geometry, kind) }
 
                 }
-                if (positions.isNotEmpty()) RoomGeometry.machineBodies(positions, roomScene).forEach { (kind, geometry) ->
+                if (positions.isNotEmpty()) RoomGeometry.machineBodies(positions).forEach { (kind, geometry) ->
                     bodyMeshes += createMesh(geometry, kind)
                 }
             }
