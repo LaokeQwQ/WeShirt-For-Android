@@ -10,7 +10,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
@@ -22,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
 import com.laoke.weshirt.ui.user.*
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 private data class AssistantConfirmation(val title: String, val message: String, val execute: () -> Unit)
@@ -60,12 +59,10 @@ private data class AssistantConfirmation(val title: String, val message: String,
     var safetyNotice by remember(session) { mutableStateOf<String?>(null) }
     var streamInterrupted by remember(session) { mutableStateOf(false) }
     val streamBuffer = remember(session) { StringBuilder() }
-    val usage = status?.optJSONObject("usage")
     val blockedUntil = status?.str("blockedUntil").orEmpty()
     val suspended = runCatching { java.time.Instant.parse(blockedUntil).toEpochMilli() > System.currentTimeMillis() }.getOrDefault(false)
-    val canChat = status?.optBoolean("ready") == true && status?.str("dormBuilding").orEmpty().isNotBlank() && (usage?.optInt("dailyRemaining") ?: 0) > 0 && !suspended
-    val canSend = canChat && (usage?.optInt("minuteRemaining", 1) ?: 0) > 0 &&
-        (input.isNotBlank() || photo != null) && input.length <= 1000 && !session.busy
+    val canChat = status?.optBoolean("ready") == true && status?.str("dormBuilding").orEmpty().isNotBlank() && !suspended
+    val canSend = canChat && (input.isNotBlank() || photo != null) && input.length <= 1000 && !session.busy
     val conversationScroll = rememberLazyListState()
     val historyPanelNames = setOf("history")
 
@@ -74,8 +71,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
         vm.invalidateAssistant(historyPanelNames)
         if (historyOpen) vm.preloadAssistant(force = true, names = historyPanelNames)
     }
-    fun refreshStatus(acceptLocal: Boolean = true) {
-        if (acceptLocal) status?.let { vm.acceptAssistantPanel("status", it) }
+    fun refreshStatus() {
         vm.invalidateAssistant(AssistantPreloader.OPEN_PANELS)
         load()
     }
@@ -83,14 +79,6 @@ private data class AssistantConfirmation(val title: String, val message: String,
         panels["status"]?.takeIf { !it.loading && it.error == null }?.data?.let { status = it }
     }
     LaunchedEffect(session) { vm.preloadAssistant() }
-    // The per-minute allowance can recover while this screen stays open; daily exhaustion does not poll.
-    LaunchedEffect(session, usage?.optInt("minuteRemaining", 1), usage?.optInt("dailyRemaining", 0)) {
-        if ((usage?.optInt("dailyRemaining") ?: 0) > 0 && usage?.optInt("minuteRemaining", 1) == 0) {
-            delay(60_000)
-            vm.preloadAssistant(force = true, names = setOf("status"))
-        }
-    }
-
     fun send() {
         if (!canSend || session.busy) return
         focus.clearFocus()
@@ -115,27 +103,26 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 messages = messages + listOf(JSONObject().put("role", "user").put("content", displayQuestion),
                     JSONObject().put("role", "assistant").put("content", reply))
                 contextInfo = data.optJSONObject("context")
-                status = JSONObject(status?.toString() ?: "{}").put("usage", data.optJSONObject("usage"))
                 draftQuestion = null; draftReply = ""; streamInterrupted = false
                 refreshOpenHistory()
-                refreshStatus()
                 if (input.trim() == submitted) input = ""
                 if (photo === attached) photo = null
             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
-                if ((failure as? ApiException)?.code in setOf("assistant_refusal", "assistant_suspended")) {
+                val apiFailure = failure as? ApiException
+                if (apiFailure?.code in setOf("assistant_refusal", "assistant_suspended")) {
                     partial.clear()
                     draftQuestion = null
                     draftReply = ""
                     safetyNotice = failure.message
-                    refreshStatus(acceptLocal = false)
+                    refreshStatus()
                     return@run
                 }
                 draftReply = partial.toString()
-                streamInterrupted = draftReply.isNotBlank() || (failure as? ApiException)?.status !in 400..499
+                streamInterrupted = draftReply.isNotBlank() || apiFailure?.status !in 400..499
                 if (!streamInterrupted) draftQuestion = null
                 // An interrupted provider response may have saved history; refresh only when the user has it open.
                 refreshOpenHistory()
-                refreshStatus(acceptLocal = false)
+                if (apiFailure?.code != "rate_limit") refreshStatus()
                 throw failure
             } finally { streaming = false }
         }
@@ -165,17 +152,17 @@ private data class AssistantConfirmation(val title: String, val message: String,
             if (statusPanel?.loading == true || statusPanel?.error != null) item {
                 AssistantPanelFeedback("status", statusPanel, "助手状态") { vm.preloadAssistant(force = true, names = setOf("status")) }
             }
-            status?.let { info -> item {
+            status?.let { info ->
                 val statusMessage = when {
                     !info.optBoolean("ready") -> "AI 助手尚未开放，管理员完成模型配置后即可提问。"
                     info.str("dormBuilding").isBlank() -> "请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。"
-                    (usage?.optInt("dailyRemaining") ?: 0) <= 0 -> "今日额度已用完，明天再来。"
-                    usage?.optInt("minuteRemaining", 1) == 0 -> "提问较频繁，请稍等一分钟后重试。"
-                    else -> "今日剩余 ${usage?.optInt("dailyRemaining")} / ${usage?.optInt("dailyLimit")} 次"
+                    else -> null
                 }
-                Text(statusMessage, Modifier.testTag("assistant-status-card"),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } }
+                if (statusMessage != null) item {
+                    Text(statusMessage, Modifier.testTag("assistant-status-card"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if(contextInfo?.optBoolean("compressed")==true)item{Text("较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",style=MaterialTheme.typography.bodySmall)}
             if (welcome) item("assistant-welcome") {
                 AssistantWelcome(state.profile?.nick, Modifier.fillParentMaxHeight(.78f))
@@ -194,7 +181,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                         if (streaming) TextButton(onClick = {
                             session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
                             refreshOpenHistory()
-                            refreshStatus(acceptLocal = false)
+                            refreshStatus()
                         }, modifier = Modifier.testTag("assistant-stop-stream")) { Text("停止生成") }
                     }
                 }

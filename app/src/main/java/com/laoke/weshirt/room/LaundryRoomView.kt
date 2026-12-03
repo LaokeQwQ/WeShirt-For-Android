@@ -331,6 +331,7 @@ class LaundryRoomView @JvmOverloads constructor(
                 if (!preview && (previous[slot.slot]?.state != machine?.state || statusMeshes[slot.slot] == null)) {
                     statusMeshes.remove(slot.slot)?.let(::destroyMesh)
                     statusMeshes[slot.slot] = createMesh(RoomGeometry.status(slot, machine?.state ?: RoomMachineState.UNKNOWN), RoomMaterial.GLOW)
+                    updateDoorTransform(slot, requireNotNull(doorAngles[slot.slot]))
                 }
                 if (machine?.state in CONTENT_STATES && garmentMeshes[slot.slot] == null) {
                     garmentMeshes[slot.slot] = createMesh(RoomGeometry.garments(index), RoomMaterial.CLOTH)
@@ -715,6 +716,7 @@ class LaundryRoomView @JvmOverloads constructor(
         val hinge = slot.point(-radius * .95f, .53f, .365f)
         setMeshPose(doorMeshes[slot.slot], hinge, slot.yaw + angle)
         setMeshPose(glassMeshes[slot.slot], hinge, slot.yaw + angle)
+        setMeshPose(statusMeshes[slot.slot], hinge, slot.yaw + angle)
     }
 
     private fun setMeshPose(mesh: NativeMesh?, center: Vec3, angle: Float, verticalScale: Float = 1f, horizontalScale: Float = 1f) {
