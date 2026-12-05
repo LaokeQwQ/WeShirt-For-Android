@@ -35,7 +35,7 @@ FCM 使用手动 `FirebaseOptions`，无需提交 `google-services.json`。服�
 
 实现 `PushRegistrationSink.register/unregister`，使用已有应用会话调用后端。登记采用 installationId 幂等替换旧 provider/token，token 轮换会重新登记。客户端按顺序执行登记/注销，避免注销覆盖新 token。登录成功调用 `PushRuntime.onSessionAvailable`；退出前调用 suspend `PushRuntime.logout`。服务端退出接口也必须撤销 installation 绑定，处理断网退出时的旧 token；客户端随后不再展示该会话的通知，并清理本地提醒、进度卡片、小组件快照和登录中间数据。
 
-后台登记失败状态为 `REGISTRATION_PENDING`，后续登录恢复或重新 initialize 可重试。服务器应根据投递回执清理失效 token。不要把 token、聊天正文、登录凭证加入匿名遥测。
+后台登记失败状态为 `REGISTRATION_PENDING`，后续前台刷新同步、登录恢复或重新 initialize 会自动重试。服务器应根据投递回执清理失效 token。不要把 token、聊天正文、登录凭证加入匿名遥测。
 
 仅发送数据消息。消息字段均为字符串：
 
@@ -52,7 +52,7 @@ FCM 使用手动 `FirebaseOptions`，无需提交 `google-services.json`。服�
 }
 ```
 
-kind 支持 `QUEUE_THREE_MINUTES`、`ESTIMATED_END`、`TASK_FINISHED`、`CHAT_MENTION`、`ANNOUNCEMENT`、`PICKUP_REQUEST`。确认完成事件必须带 `serverConfirmed=true`；预计时间到不会被当成设备已结束。无效字段拒绝显示，点击仅进入本机原生页面，不执行推送给出的任意 URL。
+kind 支持 `QUEUE_THREE_MINUTES`、`ESTIMATED_END`、`TASK_FINISHED`、`TASK_REGISTERED`、`CHAT_MENTION`、`ANNOUNCEMENT`、`PICKUP_REQUEST`。其中 `TASK_REGISTERED` 仅唤醒桌面小组件核对新登记任务，不弹通知。确认完成事件必须带 `serverConfirmed=true`；预计时间到不会被当成设备已结束。无效字段拒绝显示，点击仅进入本机原生页面，不执行推送给出的任意 URL。
 
 相同 eventId 只有更大 revision 能再次更新。通知投递账本保留最近 256 项，应用重启后仍去重。后端应使用稳定 eventId 并设置短 TTL，禁止跨用户复用或长期重放。FCM 不要发送自动展示的 notification payload，否则会绕开应用去重与退出状态判断。友盟的自定义处理器同样统一到该路径，点击只进入原生页面。当前不配置离线厂商通知转换。
 
@@ -68,7 +68,7 @@ Android 13+ 在用户明确开启通知时申请 `POST_NOTIFICATIONS`。拒绝�
 
 ## 小组件
 
-原生 `AppWidgetProvider` 展示本人任务的机号、二维洗衣机、剩余时间和进度，没有任务时显示“空闲”。更新时间及独立刷新按钮位于上方，刷新通过 WorkManager 重新读取当前账号获准查看的数据；卡片正文仍打开原生页面。快照不含手机号、备注、聊天、头像或推送 token，按会话隔离，退出后不再显示。小组件独立于通知开关，不在后台高频联网。动画、过期处理及真机验收见 [桌面小部件](hyperos-widgets.md)。
+原生 `AppWidgetProvider` 提供 2×1、2×2、4×2 三种规格，展示本人任务的机号、状态与进度（2×1 为水波圆环，2×2 与 4×2 为洗衣机插画与横向进度条），没有任务时显示“空闲”。卡片顶部不再展示更新时间或手动刷新按钮，点击卡片直接打开原生页面；后台仅在洗衣任务进行中通过 WorkManager 定期同步（添加新卡片且已登录无本地缓存时执行一次初始同步），任务结束后自动取消后台轮询。快照不含手机号、备注、聊天、头像或推送 token，按会话隔离，退出后不再显示。小组件独立于通知开关，不在后台高频联网。动画、过期处理及真机验收见 [桌面小部件](hyperos-widgets.md)。
 
 ## 设备验收
 

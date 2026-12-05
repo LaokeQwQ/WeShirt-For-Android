@@ -97,7 +97,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 val data = streamAssistant(body, onReset = { partial.clear(); draftReply = ""; renderedAt = 0L }) { delta ->
                     partial.append(delta)
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (renderedAt == 0L || now - renderedAt >= 50) { draftReply = partial.toString(); renderedAt = now }
+                    if (renderedAt == 0L || now - renderedAt >= 120) { draftReply = partial.toString(); renderedAt = now }
                 }
                 val reply = data.str("reply").ifBlank { partial.toString() }
                 messages = messages + listOf(JSONObject().put("role", "user").put("content", displayQuestion),
@@ -175,7 +175,7 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 item("stream-question") { AssistantMessage(true, question) }
                 item("stream-answer") {
                     AssistantMessage(false, draftReply.ifBlank { if (streaming) "正在思考…" else "本次回答未完成" },
-                        Modifier.testTag("assistant-stream-answer")) {
+                        Modifier.testTag("assistant-stream-answer"), streaming = streaming) {
                         if (streamInterrupted) Text("回答已中断，可打开聊天记录查看是否保存。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (streaming) TextButton(onClick = {

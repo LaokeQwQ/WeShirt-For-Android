@@ -145,7 +145,8 @@ class LaundryWidgetRefreshTest {
         assertEquals("pending", WidgetRefreshPolicy.activeTask(active, now))
         assertEquals("pending", WidgetRefreshPolicy.activeTask(active, now + 180_000))
         assertEquals("pending", WidgetRefreshPolicy.activeTask(active.copy(taskUnverified = true), now + 660_000))
-        assertNull(WidgetRefreshPolicy.activeTask(active, now + 3_600_000))
+        assertEquals("pending", WidgetRefreshPolicy.activeTask(active, now + 3_719_999))
+        assertNull(WidgetRefreshPolicy.activeTask(active, now + 3_720_000))
         assertNull(WidgetRefreshPolicy.activeTask(active.copy(taskCompletionConfirmed = true), now))
         assertNull(WidgetRefreshPolicy.activeTask(active.copy(taskId = null), now))
         assertNull(WidgetRefreshPolicy.activeTask(active.copy(taskMachineName = null), now))
@@ -155,8 +156,11 @@ class LaundryWidgetRefreshTest {
         assertNull(WidgetRefreshPolicy.activeTask(null, now))
     }
 
-    @Test fun followUpStopsAfterAnHourFromTheLastConfirmationOrEstimatedEnd() {
-        assertEquals(now + 3_600_000, WidgetRefreshPolicy.followUntil(now, now + 60_000))
+    @Test fun followUpCoversFullCycleAndStopsAnHourAfterEstimatedEndOrMaxBound() {
+        assertEquals(now + 3_660_000, WidgetRefreshPolicy.followUntil(now, now + 60_000))
+        assertEquals(now + 180 * 60_000L, WidgetRefreshPolicy.followUntil(now, now + 120 * 60_000L))
+        assertEquals(now + 240 * 60_000L, WidgetRefreshPolicy.followUntil(now, now + 180 * 60_000L))
+        assertEquals(now + 240 * 60_000L, WidgetRefreshPolicy.followUntil(now, now + 24 * 3_600_000L))
         assertEquals(now + 3_540_000, WidgetRefreshPolicy.followUntil(now, now - 60_000))
         assertNull(WidgetRefreshPolicy.followUntil(null, now))
         assertNull(WidgetRefreshPolicy.followUntil(now, null))
@@ -169,5 +173,83 @@ class LaundryWidgetRefreshTest {
         assertTrue(label.length<100);assertFalse(label.contains("private"))
         val unsafe=widgetRefreshError(ApiException(503,"unavailable","evt_unsafe\nprivate body","ignored"))
         assertTrue(unsafe.contains("HTTP 503"));assertTrue(unsafe.contains("client_"));assertFalse(unsafe.contains("unsafe"))
+    }
+
+    @Test fun coldStartUpdateDoesNotShortCircuitInitialSyncWhenReconcileReturnsOperation() {
+        assertTrue(WidgetRefreshPolicy.needsInitialSync(installed = true, snapshot = null, hasScope = true))
+        assertFalse(WidgetRefreshPolicy.needsInitialSync(installed = false, snapshot = null, hasScope = true))
+        assertFalse(WidgetRefreshPolicy.needsInitialSync(installed = true, snapshot = LaundryWidgetSnapshot("测试楼", 1, 0, 0, now), hasScope = true))
+        assertFalse(WidgetRefreshPolicy.needsInitialSync(installed = true, snapshot = null, hasScope = false))
+
+        class ManualFuture : com.google.common.util.concurrent.ListenableFuture<Unit> {
+            private val listeners = mutableListOf<Pair<Runnable, java.util.concurrent.Executor>>()
+            private var done = false
+            fun complete() {
+                done = true
+                listeners.forEach { (r, e) -> e.execute(r) }
+                listeners.clear()
+            }
+            override fun addListener(listener: Runnable, executor: java.util.concurrent.Executor) {
+                if (done) executor.execute(listener) else listeners += listener to executor
+            }
+            override fun cancel(mayInterruptIfRunning: Boolean) = false
+            override fun isCancelled() = false
+            override fun isDone() = done
+            override fun get() = Unit
+            override fun get(timeout: Long, unit: java.util.concurrent.TimeUnit) = Unit
+        }
+
+        // Cold process (reconciled == false) with no snapshot: reconcile returns a non-null cancel operation,
+        // yet syncInitial must still execute and goAsync must wait for both operations to finish.
+        var reconciled = false
+        var syncInitialCalls = 0
+        val reconcileOp = ManualFuture()
+        val initialSyncOp = ManualFuture()
+        val operations = collectWidgetUpdateOperations(
+            reconcile = {
+                if (reconciled) null else { reconciled = true; reconcileOp }
+            },
+            syncInitial = {
+                if (WidgetRefreshPolicy.needsInitialSync(installed = true, snapshot = null, hasScope = true)) {
+                    syncInitialCalls++
+                    initialSyncOp
+                } else null
+            },
+        )
+        assertEquals(1, syncInitialCalls)
+        assertEquals(listOf(reconcileOp, initialSyncOp), operations)
+        var finishedCount = 0
+        awaitWidgetOperations(operations) { finishedCount++ }
+        reconcileOp.complete()
+        assertEquals("PendingReceiver must wait until initial sync enqueue finishes too", 0, finishedCount)
+        initialSyncOp.complete()
+        assertEquals(1, finishedCount)
+    }
+
+    @Test fun miniHostSizeSelectionPreservesTallMiddleSizeAndCapsOverFourEntries() {
+        val three = listOf(132f to 50f, 154f to 104f, 260f to 52f)
+        assertEquals(three, selectMiniHostSizes(three))
+        val tallLayout = MiniWidgetLayout.fit(154, 104)
+        assertTrue(tallLayout.verticalInset >= 10)
+        assertTrue(tallLayout.width > tallLayout.cardHeight * 1.65)
+
+        val four = three + (200f to 88f)
+        assertEquals(four, selectMiniHostSizes(four))
+
+        val six = listOf(
+            132f to 50f,
+            154f to 104f,
+            180f to 76f,
+            210f to 80f,
+            260f to 52f,
+            320f to 90f,
+            10f to 10f, // out of bounds, ignored
+        )
+        val capped = selectMiniHostSizes(six)
+        assertEquals(4, capped.size)
+        assertTrue("Narrow cell must be preserved", (132f to 50f) in capped)
+        assertTrue("Tall cell must be preserved", (154f to 104f) in capped)
+        assertTrue("Flattest cell must be preserved", (260f to 52f) in capped)
+        assertTrue("Widest cell must be preserved", (320f to 90f) in capped)
     }
 }

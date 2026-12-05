@@ -11,8 +11,11 @@ import com.laoke.weshirt.data.laundryDisplayTask
 
 /** Match the Web opening prompt: the latest expired registration within three hours. */
 internal fun overdueCollectionCandidate(tasks: List<LaundryTask>, now: Long): LaundryTask? = tasks
-    .filter { !it.done && !it.deviceStillRunning(now) && !it.isArchived(now) && !it.isExpired(now) &&
-        it.endAt?.let { end -> (now + it.clockOffsetMs - end) / 60_000 in 1L..180L } == true }
+    .filter {
+        val serverNow = now + it.clockOffsetMs
+        !it.done && !it.deviceStillRunning(now) && !it.isArchived(serverNow) && !it.isExpired(serverNow) &&
+            it.endAt?.let { end -> (serverNow - end) / 60_000 in 1L..180L } == true
+    }
     .maxByOrNull { it.endAt ?: Long.MIN_VALUE }
 
 @Composable

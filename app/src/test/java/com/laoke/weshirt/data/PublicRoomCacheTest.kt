@@ -39,4 +39,24 @@ class PublicRoomCacheTest {
             file.writeText("x".repeat(512_001)); assertNull(cache.read("https://room.invalid", "building"))
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun staleOrHoursOldSnapshotIsImmediatelyDowngradedEvenWhenJustSaved() {
+        val directory = Files.createTempDirectory("public-room-stale").toFile()
+        val now = 1_800_000_000_000L
+        val cache = PublicRoomCache(directory) { now }
+        val machine = Machine.parse(JSONObject().put("id", "m1").put("name", "1号").put("slot", "1").put("state", "occupied"))
+        try {
+            cache.save("https://room.invalid", "building-old", BoardSnapshot(listOf(machine), now - 16 * 3_600_000L))
+            val oldBoard = cache.read("https://room.invalid", "building-old")!!
+            assertEquals("unknown", oldBoard.machines.single().state)
+            assertNull(oldBoard.updatedAt)
+            assertTrue(oldBoard.stale)
+
+            cache.save("https://room.invalid", "building-stale", BoardSnapshot(listOf(machine), now - 60_000L, stale = true))
+            val flagged = cache.read("https://room.invalid", "building-stale")!!
+            assertEquals("unknown", flagged.machines.single().state)
+            assertNull(flagged.updatedAt)
+            assertTrue(flagged.stale)
+        } finally { directory.deleteRecursively() }
+    }
 }

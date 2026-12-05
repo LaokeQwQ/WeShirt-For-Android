@@ -564,8 +564,10 @@ class LaundryWidgetRenderingTest {
         }
     }
     private fun assertNoRefreshControls(view: View) {
-        assertNull(view.findViewById<View>(R.id.widget_refresh))
-        assertNull(view.findViewById<View>(R.id.widget_updated))
+        val refreshId = view.resources.getIdentifier("widget_refresh", "id", view.context.packageName)
+        val updatedId = view.resources.getIdentifier("widget_updated", "id", view.context.packageName)
+        if (refreshId != 0) assertNull(view.findViewById<View>(refreshId))
+        if (updatedId != 0) assertNull(view.findViewById<View>(updatedId))
         assertFalse(view.contentDescription.toString().contains("更新于"))
         assertFalse(view.contentDescription.toString().contains("Updated "))
     }

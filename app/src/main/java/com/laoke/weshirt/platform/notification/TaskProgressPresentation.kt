@@ -46,9 +46,10 @@ internal fun TaskProgress.presentation(now: Long, zone: ZoneId = ZoneId.systemDe
         ?.let { (estimatedFinishAtMillis - it * 60_000L).takeIf { value -> value > 0 } }
     val expectedEnded = now >= estimatedFinishAtMillis
     val hasStarted = start == null || now >= start
-    val determinate = !expectedEnded && start != null && hasStarted && estimatedFinishAtMillis > start
-    val progress = if (determinate && start != null) (((now - start) * 1000L) / (estimatedFinishAtMillis - start))
-        .coerceIn(0L, 999L).toInt() else 0
+    val progress = if (start != null && !expectedEnded && hasStarted && estimatedFinishAtMillis > start)
+        (((now - start) * 1000L) / (estimatedFinishAtMillis - start)).coerceIn(0L, 999L).toInt()
+    else null
+    val determinate = progress != null
     val end = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()).withZone(zone)
         .format(Instant.ofEpochMilli(estimatedFinishAtMillis))
     val text = when {
@@ -59,5 +60,5 @@ internal fun TaskProgress.presentation(now: Long, zone: ZoneId = ZoneId.systemDe
         else -> "预计 $end 完成"
     }
     val title = "$machine · ${if (expectedEnded) "等待确认" else if (!hasStarted) "等待开始" else activity}"
-    return TaskProgressPresentation(title, text, progress, !determinate, expectedEnded, hasStarted)
+    return TaskProgressPresentation(title, text, progress ?: 0, !determinate, expectedEnded, hasStarted)
 }

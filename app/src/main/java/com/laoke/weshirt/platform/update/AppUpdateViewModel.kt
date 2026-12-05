@@ -47,10 +47,13 @@ internal class AppUpdateViewModel(private val app: Application) : AndroidViewMod
         viewModelScope.launch {
             AppUpdateDownloads.state.collect { download ->
                 val release = download.release ?: return@collect
+                val currentRelease = mutableState.value.release
+                if (!download.active && currentRelease != null && currentRelease != release) return@collect
                 verifiedApk = download.apk
                 mutableState.update { it.copy(release = release,
                     progress = if (download.active) download.metrics?.fraction ?: 0f else null,
-                    downloadDetails = download.metrics?.description(), verifying = download.verifying,
+                    downloadDetails = if (download.active) download.metrics?.description() else null,
+                    verifying = download.verifying,
                     ready = download.apk != null, status = download.status, error = download.error) }
             }
         }
@@ -85,6 +88,8 @@ internal class AppUpdateViewModel(private val app: Application) : AndroidViewMod
                     if (!sameRelease) verifiedApk = null
                     mutableState.update {
                         it.copy(release = release, ready = sameRelease && it.ready,
+                            downloadDetails = if (sameRelease) it.downloadDetails else null,
+                            verifying = sameRelease && it.verifying,
                             ignored = release?.versionCode == preferences.getLong("ignored_release", -1L),
                             status = if (!automatic && release == null) "当前已是最新版本" else null, error = null)
                     }
@@ -137,8 +142,13 @@ internal class AppUpdateViewModel(private val app: Application) : AndroidViewMod
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.media", apk)
             val installer = Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val resolved = packages.queryIntentActivities(installer, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY)
-                .firstOrNull()?.activityInfo ?: throw AppUpdateException("INSTALLER_UNAVAILABLE", "设备没有可用的系统安装器")
+            val candidates = packages.queryIntentActivities(installer, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { it.activityInfo }
+                .filter { it.exported }
+            val resolved = candidates.firstOrNull { it.packageName == "com.google.android.packageinstaller" || it.packageName == "com.android.packageinstaller" }
+                ?: candidates.firstOrNull { it.packageName.contains("packageinstaller", ignoreCase = true) }
+                ?: candidates.firstOrNull()
+                ?: throw AppUpdateException("INSTALLER_UNAVAILABLE", "设备没有可用的系统安装器")
             installer.component = ComponentName(resolved.packageName, resolved.name)
             activity.startActivity(installer)
             mutableState.update { it.copy(status = null, error = null) }

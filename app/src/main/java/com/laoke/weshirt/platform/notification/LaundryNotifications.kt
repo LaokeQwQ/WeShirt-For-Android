@@ -154,7 +154,16 @@ class LaundryNotifications(context: Context) {
 
     fun cancelProgress(taskId: String) { manager.cancel("progress:$taskId", 0) }
     fun wasHandled(event: NativePushEvent): Boolean = synchronized(lock) { !loadLedger().shouldAccept(event.eventId, event.revision) }
-    fun clear() { synchronized(lock) { manager.cancelAll(); prefs.edit().clear().commit() } }
+    fun clear() {
+        synchronized(lock) {
+            runCatching {
+                manager.activeNotifications
+                    .filter { notice -> notice.tag?.let { it.startsWith("progress:") || it.startsWith("taskPhase:") || it.startsWith("event:") } == true }
+                    .forEach { manager.cancel(it.tag, it.id) }
+            }
+            prefs.edit().clear().commit()
+        }
+    }
 
     private fun createChannels() {
         manager.createNotificationChannels(listOf(

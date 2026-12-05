@@ -713,4 +713,54 @@ class ApiClientTest {
             assertEquals("Neither the old read nor export may be replayed", before + 3, server.requestCount)
         }
     }
+
+    @Test fun uploadEnforcesFourMegabyteLimitAndRetriesOnceAfter401Refresh() = runBlocking {
+        valid()
+        val oversized = ByteArray(4 * 1024 * 1024 + 1)
+        try {
+            api.upload("/api/messages/upload", oversized, "video/mp4")
+            fail("Uploads larger than 4 MiB must be rejected before network access")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(json("""{"error":{"code":"unauthorized"}}""").setResponseCode(401))
+        server.enqueue(json(refreshed))
+        server.enqueue(json("""{"ok":true,"mediaId":"m_1"}"""))
+        val result = api.upload("/api/messages/upload", ByteArray(64), "video/mp4")
+        assertTrue(result.optBoolean("ok"))
+        val first = server.takeRequest(1, TimeUnit.SECONDS)!!
+        val refresh = server.takeRequest(1, TimeUnit.SECONDS)!!
+        val retry = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/api/mobile/auth/refresh", refresh.path)
+        assertEquals("Bearer new-access", retry.getHeader("Authorization"))
+        assertEquals(first.getHeader("Idempotency-Key"), retry.getHeader("Idempotency-Key"))
+    }
+
+    @Test fun downloadMediaRetriesOn401RefreshAndCancelsBlockedDownloads() = runBlocking {
+        valid()
+        server.enqueue(json("""{"error":{"code":"unauthorized"}}""").setResponseCode(401))
+        server.enqueue(json(refreshed))
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody("jpeg-bytes"))
+        val file = api.downloadMedia("media_abc")
+        try {
+            assertEquals("jpeg-bytes", file.readText())
+        } finally { file.delete() }
+        assertEquals(3, server.requestCount)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val pending = async(Dispatchers.Default) { api.downloadMedia("media_hang") }
+        assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        kotlinx.coroutines.withTimeout(2_000) { pending.cancel(); runCatching { pending.await() } }
+        assertTrue(pending.isCancelled)
+    }
+
+    @Test fun adminCsvRetriesOnceAfterSameSession401Refresh() = runBlocking {
+        valid()
+        server.enqueue(json("""{"error":{"code":"access_token_expired"}}""").setResponseCode(401))
+        server.enqueue(json(refreshed))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/csv; charset=utf-8").setBody("id,nick\n1,Alice\n"))
+        val csv = api.adminCsv("/api/admin/users.csv")
+        assertTrue(csv.contains("Alice"))
+        assertEquals(3, server.requestCount)
+    }
 }

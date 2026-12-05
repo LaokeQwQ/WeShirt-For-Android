@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -58,7 +59,9 @@ import java.io.ByteArrayOutputStream
     var widgetsSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val owner = state.profile?.id?.let { state.endpoint + "|" + it }
-    var expandedSections by rememberSaveable(owner) { mutableStateOf(arrayListOf("account", "building", "update", "about")) }
+    var expandedSections by rememberSaveable(owner, stateSaver = listSaver(save = { it }, restore = { it })) {
+        mutableStateOf(listOf("account", "building", "update", "about"))
+    }
     var avatarOwner by remember { mutableStateOf<String?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if(uri != null && avatarOwner != null && avatarOwner == vm.state.value.let { s -> s.profile?.id?.let { s.endpoint + "|" + it } }) vm.mutate {
         val requestOwner = avatarOwner
@@ -67,10 +70,19 @@ import java.io.ByteArrayOutputStream
             require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法读取图片" }
             var sample = 1; while(bounds.outWidth/sample > 512 || bounds.outHeight/sample > 512) sample *= 2
             val raw = context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply { inSampleSize = sample }) } ?: error("无法读取图片")
-            val side = minOf(raw.width,raw.height); val square = Bitmap.createBitmap(raw,(raw.width-side)/2,(raw.height-side)/2,side,side); val resized = Bitmap.createScaledBitmap(square,128,128,true)
-            val bytes = ByteArrayOutputStream().apply { resized.compress(Bitmap.CompressFormat.JPEG,82,this) }.toByteArray()
-            if(resized !== square) resized.recycle(); if(square !== raw) square.recycle(); raw.recycle()
-            "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+            var square: Bitmap? = null
+            var resized: Bitmap? = null
+            try {
+                val side = minOf(raw.width, raw.height)
+                square = Bitmap.createBitmap(raw, (raw.width - side) / 2, (raw.height - side) / 2, side, side)
+                resized = Bitmap.createScaledBitmap(square, 128, 128, true)
+                val bytes = ByteArrayOutputStream().apply { resized.compress(Bitmap.CompressFormat.JPEG, 82, this) }.toByteArray()
+                "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            } finally {
+                if (resized != null && resized !== square && resized !== raw) resized.recycle()
+                if (square != null && square !== raw) square.recycle()
+                raw.recycle()
+            }
         }
         if(requestOwner != vm.state.value.let { s -> s.profile?.id?.let { s.endpoint + "|" + it } }) return@mutate
         vm.api.call("/api/user/profile","POST",JSONObject().put("avatarUrl",data))
@@ -218,7 +230,7 @@ import java.io.ByteArrayOutputStream
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
 }
 @Composable private fun SettingsCard(
-    title: String, id: String, expandedSections: ArrayList<String>, onExpand: (ArrayList<String>) -> Unit,
+    title: String, id: String, expandedSections: List<String>, onExpand: (List<String>) -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -227,7 +239,7 @@ import java.io.ByteArrayOutputStream
 }
 
 @Composable private fun SettingsDisclosure(
-    title: String, id: String, expandedSections: ArrayList<String>, onExpand: (ArrayList<String>) -> Unit,
+    title: String, id: String, expandedSections: List<String>, onExpand: (List<String>) -> Unit,
     padding: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable ColumnScope.() -> Unit,
 ) {
     val expanded = id in expandedSections
@@ -235,7 +247,7 @@ import java.io.ByteArrayOutputStream
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("settings-section:$id")
             .semantics { stateDescription = if (expanded) "已展开" else "已折叠" }
             .clickable {
-                onExpand(ArrayList(if (expanded) expandedSections - id else expandedSections + id))
+                onExpand(if (expanded) expandedSections - id else expandedSections + id)
             }
             .padding(horizontal = padding, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

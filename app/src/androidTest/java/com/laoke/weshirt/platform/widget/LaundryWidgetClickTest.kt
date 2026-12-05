@@ -100,8 +100,10 @@ class LaundryWidgetClickTest {
                         onMain { view.findViewById<TextView>(R.id.widget_task_eta)?.text?.toString()?.startsWith(expectedEta) == true }
                     }
                     onMain {
-                        assertNull(view.findViewById<View>(R.id.widget_refresh))
-                        assertNull(view.findViewById<View>(R.id.widget_updated))
+                        val refreshId = view.resources.getIdentifier("widget_refresh", "id", view.context.packageName)
+                        val updatedId = view.resources.getIdentifier("widget_updated", "id", view.context.packageName)
+                        if (refreshId != 0) assertNull(view.findViewById<View>(refreshId))
+                        if (updatedId != 0) assertNull(view.findViewById<View>(updatedId))
                     }
                 }
                 assertEquals(idle.updatedAtMillis, LaundryWidgetStore.read(app)?.updatedAtMillis)

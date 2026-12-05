@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun login() {
-        vm.mutate(null, allowRestoring = true, refreshAfter = false) {
+        vm.mutate(null, wait = true, allowRestoring = true, refreshAfter = false) {
             try {
                 vm.clearFeedback()
                 val origin = vm.api.baseUrl

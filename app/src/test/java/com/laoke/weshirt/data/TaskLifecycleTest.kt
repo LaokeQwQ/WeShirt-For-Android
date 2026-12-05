@@ -22,4 +22,16 @@ class TaskLifecycleTest {
         val legacy = task("old").copy(createdAt = null)
         assertFalse(legacy.isExpired(Long.MAX_VALUE)); assertFalse(legacy.isArchived(Long.MAX_VALUE))
     }
+
+    @Test fun laundryRecordsAppliesServerClockOffsetAtArchiveAndExpiryBoundaries() {
+        val skewed = task("skewed").copy(clockOffsetMs = 10 * 60_000L)
+        val localBeforeArchive = created + 72 * 3_600_000L - 5 * 60_000L
+        val archived = laundryRecords(listOf(skewed), localBeforeArchive)
+        assertTrue(archived.current.isEmpty())
+        assertEquals(listOf("skewed"), archived.history.map { it.id })
+
+        val localBeforeExpiry = created + 336 * 3_600_000L - 5 * 60_000L
+        val expired = laundryRecords(listOf(skewed), localBeforeExpiry)
+        assertTrue(expired.history.isEmpty())
+    }
 }

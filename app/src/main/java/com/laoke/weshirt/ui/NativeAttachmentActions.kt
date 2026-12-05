@@ -13,6 +13,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -138,7 +139,7 @@ internal fun AttachmentComposerPanel(actions: AttachmentActions) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     listOf(Triple("图库", Icons.Outlined.PhotoLibrary, actions.gallery), Triple("拍照", Icons.Outlined.PhotoCamera, actions.photo)),
-                    listOf(Triple("视频 · 30秒内", Icons.Outlined.Videocam, actions.video), Triple("文件", Icons.Outlined.InsertDriveFile, actions.file))
+                    listOf(Triple("视频 · 30秒内", Icons.Outlined.Videocam, actions.video), Triple("文件", Icons.AutoMirrored.Outlined.InsertDriveFile, actions.file))
                 ).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (title, icon, click) ->
@@ -160,7 +161,7 @@ private class ShortCaptureContract : ActivityResultContract<CaptureRequest, Bool
     override fun createIntent(context: Context, input: CaptureRequest): Intent = Intent(if (input.video) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE)
         .putExtra(MediaStore.EXTRA_OUTPUT, input.uri)
         .putExtra(MediaStore.EXTRA_DURATION_LIMIT, 30)
-        .putExtra(MediaStore.EXTRA_SIZE_LIMIT, 8L * 1024 * 1024)
+        .putExtra(MediaStore.EXTRA_SIZE_LIMIT, 4L * 1024 * 1024)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         .apply { clipData = ClipData.newRawUri("capture", input.uri) }
     override fun parseResult(resultCode: Int, intent: Intent?) = resultCode == Activity.RESULT_OK

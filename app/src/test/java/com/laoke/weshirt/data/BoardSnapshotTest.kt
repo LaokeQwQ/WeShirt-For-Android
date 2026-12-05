@@ -63,4 +63,13 @@ class BoardSnapshotTest {
         response.getJSONObject("freshness").put("syncFailed", false).put("stale", false)
         assertNull(parseBoardSnapshot(response, "one").warning)
     }
+
+    @Test fun staleFreshnessFormatsHoursAndMinutesAndMarksSnapshotStale() {
+        val response = JSONObject("""{"board":{"dormBuilding":"one","updatedAt":"2030-01-01T00:00:00Z","floors":[]},"freshness":{"stale":true,"ageSeconds":58800,"serverNow":"2030-01-01T16:20:00Z"}}""")
+        val parsed = parseBoardSnapshot(response, "one")
+        assertTrue(parsed.stale)
+        assertTrue(parsed.warning.orEmpty().contains("16 小时 20 分钟"))
+        assertEquals("45 分钟", formatStaleDuration(45))
+        assertEquals("2 小时", formatStaleDuration(120))
+    }
 }

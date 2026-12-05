@@ -93,4 +93,43 @@ class AssistantStreamingTest {
         withTimeout(2000) { pending.cancelAndJoin() }
         assertTrue(pending.isCancelled); assertEquals(1, server.requestCount)
     }
+
+    @Test fun preStreamUnauthorizedRefreshesSessionAndRetriesOnceWithSameIdempotencyKey() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setHeader("Content-Type", "application/json")
+            .setBody("""{"error":{"code":"access_token_expired","message":"请重新登录"}}"""))
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"accessToken":"stream-access-2","refreshToken":"stream-refresh-2","expiresIn":900}"""))
+        server.enqueue(sse("event: delta\ndata: {\"text\":\"已刷新\"}\n\nevent: done\ndata: {\"reply\":\"已刷新\",\"messages\":[{\"role\":\"assistant\",\"content\":\"已刷新\"}]}\n\n"))
+        val parts = mutableListOf<String>()
+        val result = api.streamAssistant(question) { parts += it }
+        assertEquals("已刷新", result.getString("reply"))
+        assertEquals(listOf("已刷新"), parts)
+        val first = server.takeRequest(1, TimeUnit.SECONDS)!!
+        val refresh = server.takeRequest(1, TimeUnit.SECONDS)!!
+        val retry = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/api/assistant/chat/stream", first.path)
+        assertEquals("/api/mobile/auth/refresh", refresh.path)
+        assertEquals("/api/assistant/chat/stream", retry.path)
+        assertEquals("Bearer stream-access-2", retry.getHeader("Authorization"))
+        assertEquals(first.getHeader("Idempotency-Key"), retry.getHeader("Idempotency-Key"))
+    }
+
+    @Test fun midStreamUnauthorizedEventDoesNotRefreshOrReplayThePost() = runBlocking {
+        server.enqueue(sse(
+            "event: delta\ndata: {\"text\":\"已输出部分\"}\n\n" +
+                "event: error\ndata: {\"error\":{\"status\":401,\"code\":\"unauthorized\",\"eventId\":\"evt_mid_401\",\"message\":\"登录已过期\"}}\n\n",
+        ))
+        val parts = mutableListOf<String>()
+        try {
+            api.streamAssistant(question) { parts += it }
+            fail("Mid-stream 401 SSE error must fail without retry")
+        } catch (problem: ApiException) {
+            assertEquals(401, problem.status)
+            assertEquals("unauthorized", problem.code)
+            assertEquals("evt_mid_401", problem.eventId)
+        }
+        assertEquals(listOf("已输出部分"), parts)
+        assertEquals(1, server.requestCount)
+        assertEquals("/api/assistant/chat/stream", server.takeRequest(1, TimeUnit.SECONDS)!!.path)
+    }
 }

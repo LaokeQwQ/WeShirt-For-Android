@@ -18,6 +18,7 @@ class BoardAndCollectionTest {
         assertNull(machineBoardStaleMinutes(null, 500_000))
         assertEquals(3L, machineBoardStaleMinutes(200_000, 380_000))
         assertEquals(0L, machineBoardStaleMinutes(500_000, 400_000))
+        assertEquals(5L, machineBoardStaleMinutes(200_000, 380_000, clockOffsetMs = 120_000))
     }
 
     @Test fun openingPromptOnlySelectsAnUncollectedTaskWithinTheThreeHourWindow() {
@@ -26,5 +27,10 @@ class BoardAndCollectionTest {
         assertEquals("recent", overdueCollectionCandidate(tasks, now)?.id)
         assertNull(overdueCollectionCandidate(tasks.filter { it.id !in setOf("recent", "older") }, now))
         assertEquals("boundary", overdueCollectionCandidate(listOf(task("boundary", now - 180 * 60_000)), now)?.id)
+        val archivedByServerClock = task("skewed", now - 60_000).copy(
+            createdAt = now - 72 * 3_600_000L + 60_000L,
+            clockOffsetMs = 120_000L,
+        )
+        assertNull(overdueCollectionCandidate(listOf(archivedByServerClock), now))
     }
 }

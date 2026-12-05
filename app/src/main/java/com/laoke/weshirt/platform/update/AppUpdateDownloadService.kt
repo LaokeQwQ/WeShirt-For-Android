@@ -142,7 +142,7 @@ class AppUpdateDownloadService : Service() {
     }
 
     private fun publishProgress(release: AppRelease, metrics: UpdateDownloadMetrics) = synchronized(notificationLock) {
-        if (!stopping) manager.notify(NOTICE, notification(release, metrics))
+        if (!stopping) runCatching { manager.notify(NOTICE, notification(release, metrics)) }
     }
 
     private fun withdrawProgress() = synchronized(notificationLock) {

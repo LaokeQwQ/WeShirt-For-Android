@@ -44,13 +44,19 @@ private suspend fun readAssistantPhoto(resolver: ContentResolver, uri: Uri): Ass
             check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) { "图片无法转换" }
             if (output.size() <= 960_000) {
                 val url = "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                return@withContext AssistantPhoto(bitmap, url)
+                val previewScale = minOf(1.0, 192.0 / maxOf(bitmap.width, bitmap.height))
+                val preview = Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * previewScale).roundToInt().coerceAtLeast(1),
+                    (bitmap.height * previewScale).roundToInt().coerceAtLeast(1),
+                    true,
+                )
+                return@withContext AssistantPhoto(if (preview === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else preview, url)
             }
         }
         throw IllegalArgumentException("图片过大，请选择另一张图片")
-    } catch (problem: Exception) {
+    } finally {
         bitmap.recycle()
-        throw problem
     }
 }
 

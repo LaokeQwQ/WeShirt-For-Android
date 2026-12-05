@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -30,6 +31,9 @@ internal fun ChannelDirectory(channels: List<Channel>, building: String, account
                               mentioned: Set<String>, load: ChannelLoadState, onSelect: (Channel) -> Unit, retry: () -> Unit,
                               openMachineMention: (() -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
+    val sortedChannels = remember(channels, building) {
+        channels.sortedBy { when (it.code) { "public" -> 0; building -> 1; else -> 2 } }
+    }
     LazyColumn(Modifier.fillMaxSize().testTag("channel-directory"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("选择频道", style = MaterialTheme.typography.headlineSmall)
@@ -48,7 +52,7 @@ internal fun ChannelDirectory(channels: List<Channel>, building: String, account
                 }
             }
         }
-        items(channels.sortedBy { when (it.code) { "public" -> 0; building -> 1; else -> 2 } }, key = { it.code }) { channel ->
+        items(sortedChannels, key = { it.code }) { channel ->
             Card(onClick = { onSelect(channel) }, modifier = Modifier.fillMaxWidth().testTag("channel:${channel.code}"), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

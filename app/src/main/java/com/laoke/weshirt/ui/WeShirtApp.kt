@@ -33,6 +33,9 @@ import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
 import com.laoke.weshirt.platform.update.AppUpdateViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 @Composable internal fun WeShirtApp(
     vm: AppViewModel,
@@ -43,8 +46,11 @@ import kotlinx.coroutines.delay
     onInstallUpdate: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val availableVersion = appUpdates?.takeIf { it.enabled }?.state?.collectAsStateWithLifecycle()?.value
-        ?.takeUnless { it.ignored }?.release?.versionCode
+    val availableVersion by remember(appUpdates) {
+        if (appUpdates?.enabled == true) {
+            appUpdates.state.map { it.takeUnless { s -> s.ignored }?.release?.versionCode }.distinctUntilChanged()
+        } else flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     WeShirtTheme(state.appearance, state.palette) {
         val snackbar = remember { SnackbarHostState() }
         val lifecycle = LocalLifecycleOwner.current
@@ -78,6 +84,8 @@ import kotlinx.coroutines.delay
                 if (snackbar.showSnackbar(newest.str("title", "预约提醒") + " · " + newest.str("machineName"), "查看", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) queueInbox = true
             }
         }
+        val roomOccluded = selected != null || display || buildingPicker || updateDialog || queueInbox || backgroundSettings ||
+            state.pendingShare != null || state.announcements.isNotEmpty()
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
             TopAppBar(title = {
                 when (state.tab) {
@@ -114,7 +122,7 @@ import kotlinx.coroutines.delay
                             if (current.tab == 0 && current.endpoint == state.endpoint && current.building == state.building &&
                                 current.machines.any { it.id == machine.id }) selectedId = machine.id
                         }, onQuality = vm::message, allow3D = RoomScene.forBuilding(state.building) != null,
-                            onViewChanged = { selectedId = null })
+                            onViewChanged = { selectedId = null }, occluded = roomOccluded)
                         1 -> LaundryScreen(state, vm, onLogin)
                         2 -> key(state.endpoint, state.profile?.id) { ChannelScreen(state, vm, onLogin) }
                         4 -> Box(Modifier.fillMaxSize().consumeWindowInsets(padding)) { AssistantScreen(state, vm, onLogin) }
@@ -186,7 +194,7 @@ import kotlinx.coroutines.delay
         if(action != null) Button(onClick = onAction) { Text(action) }
     }
 }
-@Composable fun NativeMarkdown(text: String, assistantReply: Boolean = false) {
+@Composable fun NativeMarkdown(text: String, assistantReply: Boolean = false, streaming: Boolean = false) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val color = colors.onSurface
@@ -204,7 +212,8 @@ import kotlinx.coroutines.delay
         override fun configureConfiguration(builder: io.noties.markwon.MarkwonConfiguration.Builder) { builder.linkResolver { _, link -> if(Uri.parse(link).scheme == "https") runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }; Unit } }
     }).build() }
     val parsed = remember(text, markwon) { markwon.parse(text) }
-    val images = remember(parsed) {
+    val images = remember(parsed, streaming) {
+        if (streaming) return@remember emptyList<String>()
         val found = mutableListOf<String>()
         val nodes = java.util.ArrayDeque<org.commonmark.node.Node>().apply { add(parsed) }
         while (nodes.isNotEmpty() && found.size < 12) {

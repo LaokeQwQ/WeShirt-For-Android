@@ -46,6 +46,9 @@ private data class PickupConfirmation(val title: String, val message: String, va
     var confirmation by remember(session) { mutableStateOf<PickupConfirmation?>(null) }
     var scannerSession by remember { mutableStateOf<UserFeatureSession?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var pickupClockOffsetMs by remember(session) {
+        mutableLongStateOf(state.tasks.firstOrNull()?.clockOffsetMs ?: state.machines.firstOrNull()?.clockOffsetMs ?: 0L)
+    }
     val owner = LocalLifecycleOwner.current
 
     suspend fun UserFeatureSession.readSocial() {
@@ -55,6 +58,8 @@ private data class PickupConfirmation(val title: String, val message: String, va
             dashboard.await() to requests.await()
         }
         current()
+        val receivedAt = System.currentTimeMillis()
+        epoch(data.second.str("serverNow"))?.let { pickupClockOffsetMs = it - receivedAt }
         friends = data.first.optJSONArray("friends")?.objects().orEmpty()
         threads = data.first.optJSONArray("threads")?.objects().orEmpty()
         received = data.second.optJSONArray("received")?.objects().orEmpty()
@@ -115,7 +120,7 @@ private data class PickupConfirmation(val title: String, val message: String, va
                     }
                 }
                 if (initialPickupTaskId != null) {
-                    val task = state.tasks.find { it.id == initialPickupTaskId && !it.done && !it.isArchived(now) && !it.isExpired(now) }
+                    val task = state.tasks.find { it.id == initialPickupTaskId && !it.done && !it.isArchived(now + it.clockOffsetMs) && !it.isExpired(now + it.clockOffsetMs) }
                     item { Text("请好友代取 · ${task?.name ?: "登记已更新"}", style = MaterialTheme.typography.titleMedium) }
                     if (task != null) {
                         item { Text("选择方便帮忙的好友，确认后会通知对方。请等机器结束后再取衣。", style = MaterialTheme.typography.bodySmall) }
@@ -159,10 +164,10 @@ private data class PickupConfirmation(val title: String, val message: String, va
                 }
                 item { Text("收到的代取请求", style = MaterialTheme.typography.titleLarge) }
                 if (received.isEmpty()) item { Text("暂时没有收到的请求。") }
-                items(received, key = { "received.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, true, ::respond) }
+                items(received, key = { "received.${it.str("id")}" }) { request -> PickupCard(request, now + pickupClockOffsetMs, session.busy, true, ::respond) }
                 item { Text("发出的代取请求", style = MaterialTheme.typography.titleLarge) }
                 if (sent.isEmpty()) item { Text("暂时没有发出的请求。在「我的洗衣」选择未取任务，即可请好友帮忙。") }
-                items(sent, key = { "sent.${it.str("id")}" }) { request -> PickupCard(request, now, session.busy, false, ::respond) }
+                items(sent, key = { "sent.${it.str("id")}" }) { request -> PickupCard(request, now + pickupClockOffsetMs, session.busy, false, ::respond) }
             }
         }
     }

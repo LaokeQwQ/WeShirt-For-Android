@@ -35,6 +35,7 @@ data class LaundryWidgetSnapshot(
 internal const val TASK_REGISTRATION_VISIBILITY_MILLIS = 90_000L
 
 /** Runtime identity. Only its digest is persisted alongside the display snapshot. */
+@ConsistentCopyVisibility
 data class LaundryWidgetScope internal constructor(val key: String, val origin: String, val userId: String) {
     override fun toString(): String = key
 }
@@ -103,8 +104,11 @@ fun projectLaundryWidget(state: AppState, now: Long = System.currentTimeMillis()
         },
         taskEstimatedFinishAtMillis = task?.endAt?.minus(task.clockOffsetMs),
         taskStartedAtMillis = task?.let { row ->
-            (row.startAt ?: row.createdAt)?.takeIf { it > 0 && row.endAt?.let { end -> it < end } == true }
-                ?.minus(row.clockOffsetMs)
+            val explicit = (row.startAt ?: row.createdAt)?.takeIf { it > 0 && row.endAt?.let { end -> it < end } == true }
+            val inferred = if (explicit == null) row.endAt?.let { end ->
+                row.minutes?.takeIf { it in 1..1440 }?.let { (end - it * 60_000L).takeIf { start -> start > 0 && start < end } }
+            } else null
+            (explicit ?: inferred)?.minus(row.clockOffsetMs)
         },
         taskId = task?.id,
         taskKind = task?.kind,

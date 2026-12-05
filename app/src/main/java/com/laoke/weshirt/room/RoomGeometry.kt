@@ -885,11 +885,16 @@ internal class MeshBuilder(textured: Boolean = false) {
     }
 
     fun ellipsoid(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, color: FloatArray, turns: Int = 10, bands: Int = 7) {
-        fun point(a: Double,b: Double) = Vec3(x+rx*cos(a)*sin(b),y+ry*cos(b),z+rz*sin(a)*sin(b))
+        fun point(a: Double, b: Double) = Vec3(x + rx * cos(a) * sin(b), y + ry * cos(b), z + rz * sin(a) * sin(b))
         for (i in 0 until turns) for (j in 0 until bands) {
-            val a=i*Math.PI*2/turns; val an=(i+1)*Math.PI*2/turns
-            val b=j*Math.PI/bands; val bn=(j+1)*Math.PI/bands
-            quad(point(a,b),point(an,b),point(an,bn),point(a,bn),color)
+            val a = i * Math.PI * 2 / turns; val an = (i + 1) * Math.PI * 2 / turns
+            val b = j * Math.PI / bands; val bn = (j + 1) * Math.PI / bands
+            val p1 = point(a, b); val p2 = point(an, b); val p3 = point(an, bn); val p4 = point(a, bn)
+            when (j) {
+                0 -> triangle(p1, p3, p4, color)
+                bands - 1 -> triangle(p1, p2, p3, color)
+                else -> quad(p1, p2, p3, p4, color)
+            }
         }
     }
 
