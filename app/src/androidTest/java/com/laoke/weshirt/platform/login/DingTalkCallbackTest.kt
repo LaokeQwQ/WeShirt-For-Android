@@ -218,11 +218,14 @@ class DingTalkCallbackTest {
 
     @Test fun exchange503RequiresNewAuthorizationAndNeverReplaysTheConsumedCode() = assertExchangeFailureVisible(503)
 
+    @Test fun organizationRejectionLoadsInvitationWithoutCreatingASession() = assertExchangeFailureVisible(403)
+
     private fun assertExchangeFailureVisible(failureStatus: Int) {
         val exchanged = CountDownLatch(1)
         val exchangeCalls = AtomicInteger()
         val model = AtomicReference<AppViewModel>()
         val origin = "https://login-fixture.invalid"
+        val invite = "https://h5.dingtalk.com/invite-page/index.html?corpId=example&inviteCode=fixture"
         val request = pendingRequest()
         app.getSharedPreferences("native_login_origin", Context.MODE_PRIVATE).edit().putString("origin", origin).commit()
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
@@ -234,22 +237,35 @@ class DingTalkCallbackTest {
                     val httpRequest = chain.request()
                     val isExchange = httpRequest.url.encodedPath == "/api/mobile/auth/exchange"
                     if (isExchange) { exchangeCalls.incrementAndGet(); exchanged.countDown() }
+                    val body = when {
+                        isExchange && failureStatus == 403 -> """{"error":{"code":"account_not_in_org","message":"未加入组织","eventId":"fixture_exchange_failure"}}"""
+                        isExchange -> """{"error":{"code":"provider_unavailable","message":"登录服务暂不可用，请重试","eventId":"fixture_exchange_failure"}}"""
+                        else -> JSONObject().put("buildings", org.json.JSONArray()).put("dingTalkJoinUrl", invite).toString()
+                    }
                     Response.Builder().request(httpRequest).protocol(Protocol.HTTP_1_1)
                         .code(if (isExchange) failureStatus else 200).message(if (isExchange) "Service unavailable" else "OK")
-                        .body((if (isExchange) "{\"error\":{\"code\":\"provider_unavailable\",\"message\":\"登录服务暂不可用，请重试\",\"eventId\":\"fixture_exchange_failure\"}}" else "{\"buildings\":[]}")
-                            .toResponseBody("application/json".toMediaType())).build()
+                        .body(body.toResponseBody("application/json".toMediaType())).build()
                 }.build()
                 vm.api.javaClass.getDeclaredField("http").apply { isAccessible = true }.set(vm.api, client)
                 activity.startActivity(callbackIntent(request.state))
             }
             assertTrue("The SDK return must reach the real exchange path", exchanged.await(10, TimeUnit.SECONDS))
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (model.get().state.value.error == null && System.nanoTime() < deadline) Thread.sleep(30)
-            val error = model.get().state.value.error.orEmpty()
-            assertTrue("The app must expose the actionable provider failure", error.contains("登录服务暂不可用"))
-            assertTrue(error.contains("状态码 $failureStatus"))
-            assertTrue(error.contains("事件 fixture_exchange_failure"))
-            if (failureStatus == 503) assertTrue("The recovery action must require a new provider authorization", error.contains("完成一次新的授权"))
+            if (failureStatus == 403) {
+                while (model.get().state.value.dingTalkOrganizationGuide?.loading != false && System.nanoTime() < deadline) Thread.sleep(30)
+                val guide = model.get().state.value.dingTalkOrganizationGuide
+                assertEquals(invite, guide?.inviteUrl)
+                assertEquals("fixture_exchange_failure", guide?.eventId)
+                assertNull(model.get().state.value.error)
+            } else {
+                while (model.get().state.value.error == null && System.nanoTime() < deadline) Thread.sleep(30)
+                val error = model.get().state.value.error.orEmpty()
+                assertTrue("The app must expose the actionable provider failure", error.contains("登录服务暂不可用"))
+                assertTrue(error.contains("状态码 $failureStatus"))
+                assertTrue(error.contains("事件 fixture_exchange_failure"))
+                assertNull(model.get().state.value.dingTalkOrganizationGuide)
+                if (failureStatus == 503) assertTrue("The recovery action must require a new provider authorization", error.contains("完成一次新的授权"))
+            }
             assertNull(model.get().session.read())
             assertNull(model.get().state.value.profile)
             assertTrue("A failed exchange must still consume the one-time callback locally", pending.all.isEmpty())

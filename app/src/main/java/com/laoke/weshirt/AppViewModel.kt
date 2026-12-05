@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.laoke.weshirt.data.*
 import com.laoke.weshirt.platform.PlatformCoordinator
+import com.laoke.weshirt.platform.login.verifiedDingTalkJoinUrl
 import com.laoke.weshirt.platform.widget.TASK_REGISTRATION_VISIBILITY_MILLIS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -130,7 +131,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         val cachedLaundry = if (restoring && cachedProfile != null) session.readLaundry(api.baseUrl) else null
         _state.update { it.clearChannelData().copy(profile = cachedProfile,
             tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false, social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(),
-            authReady = !restoring, sessionRestoring = restoring, authError = null,
+            authReady = !restoring, sessionRestoring = restoring, authError = null, dingTalkOrganizationGuide = null,
             savedLaundryTasks = cachedLaundry?.tasks.orEmpty(), savedLaundrySyncedAt = cachedLaundry?.syncedAt) }
         _state.update { it.copy(notificationsOn = platform.notificationsEnabled) }
         // Apply only an explicit, still-enabled guest request once. An older
@@ -151,6 +152,32 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     fun notificationPermissionDenied() { notificationIntent.incrementAndGet(); prefs.edit().remove("pendingGuestNotifyEnable").commit(); platform.enableNotifications(false); _state.update { it.copy(notificationsOn = false) }; message("系统通知已关闭，你仍可在应用内查看洗衣状态") }
     fun message(text: String) { _state.update { it.copy(info = text) } }
     fun clearFeedback() { _state.update { it.copy(info = null, error = null) } }
+    internal fun showDingTalkOrganizationGuide(eventId: String) {
+        val guide = DingTalkOrganizationGuide(eventId)
+        _state.update { it.copy(dingTalkOrganizationGuide = guide) }
+        loadDingTalkInvitation(guide)
+    }
+    internal fun dismissDingTalkOrganizationGuide() {
+        _state.update { it.copy(dingTalkOrganizationGuide = null) }
+    }
+    internal fun retryDingTalkInvitation() {
+        val current = _state.value.dingTalkOrganizationGuide?.takeUnless { it.loading } ?: return
+        val pending = current.copy(loading = true)
+        _state.update { it.copy(dingTalkOrganizationGuide = pending) }
+        metadata.remove("/api/site")
+        loadDingTalkInvitation(pending)
+    }
+    private fun loadDingTalkInvitation(guide: DingTalkOrganizationGuide) {
+        val origin = api.baseUrl
+        viewModelScope.launch {
+            val site = optionalRefresh { metadata("/api/site", auth = false, ttlMs = 30_000) }.getOrNull()
+            if (api.baseUrl == origin) _state.update { state ->
+                if (state.dingTalkOrganizationGuide !== guide) state else state.copy(
+                    dingTalkOrganizationGuide = guide.copy(inviteUrl = site?.str("dingTalkJoinUrl")?.let(::verifiedDingTalkJoinUrl), loading = false),
+                )
+            }
+        }
+    }
     fun tab(value: Int) {
         _state.update { it.copy(tab = value.takeIf { index -> index in 0..4 } ?: 0) }
         if (_state.value.telemetryOn && telemetryBuffer.size < 20) telemetryBuffer.add(JSONObject().put("name", "page_view").put("route", route()))

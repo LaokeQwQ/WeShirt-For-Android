@@ -14,8 +14,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
@@ -103,7 +105,7 @@ import kotlinx.coroutines.flow.map
         }
         val haptics = rememberUiHaptics()
         val roomOccluded = selected != null || display || buildingPicker || updateDialog || queueInbox || backgroundSettings ||
-            state.pendingShare != null || state.announcements.isNotEmpty()
+            state.pendingShare != null || state.announcements.isNotEmpty() || state.dingTalkOrganizationGuide != null
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -190,6 +192,10 @@ import kotlinx.coroutines.flow.map
                 text = { AppUpdatePanel(appUpdates, onInstallUpdate) },
                 confirmButton = { TextButton(onClick = { updateDialog = false }) { Text("关闭") } })
         }
+        state.dingTalkOrganizationGuide?.let { guide ->
+            DingTalkOrganizationDialog(guide, vm::dismissDingTalkOrganizationGuide, vm::retryDingTalkInvitation, onLogin)
+            return@WeShirtTheme
+        }
         if (!state.authReady) return@WeShirtTheme
         if (buildingPicker) AlertDialog(
             onDismissRequest = { buildingPicker = false },
@@ -249,6 +255,42 @@ import kotlinx.coroutines.flow.map
         state.announcements.firstOrNull()?.let { announcement -> AlertDialog(onDismissRequest = { vm.dismissAnnouncement(false) }, title = { Text(announcement.str("title", "公告")) }, text = { LazyColumn { item { NativeMarkdown(announcement.str("markdown", announcement.str("content"))) } } }, dismissButton = { TextButton(onClick = { vm.dismissAnnouncement(false) }, enabled = !state.busy) { Text("退出") } }, confirmButton = { TextButton(onClick = { vm.dismissAnnouncement(true) }, enabled = !state.busy) { Text("不再提醒并退出") } }) }
     }
 }
+
+@Composable private fun DingTalkOrganizationDialog(
+    guide: DingTalkOrganizationGuide,
+    onClose: () -> Unit,
+    onGetInvitation: () -> Unit,
+    onLogin: () -> Unit,
+) {
+    val context = LocalContext.current
+    var openFailed by remember(guide.eventId) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("请先加入钉钉组织") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("请用刚才授权的钉钉账号接受邀请。加入成功后，回到 WeShirt 重新登录。")
+                if (guide.loading) {
+                    Text("正在获取邀请链接…", style = MaterialTheme.typography.bodySmall)
+                } else if (guide.inviteUrl == null) {
+                    Text("暂未获取邀请链接，也可以请管理员发送邀请。")
+                    OutlinedButton(onClick = onGetInvitation, modifier = Modifier.fillMaxWidth()) { Text("重新获取邀请链接") }
+                } else {
+                    Button(onClick = {
+                        openFailed = runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guide.inviteUrl)))
+                        }.isFailure
+                    }, modifier = Modifier.fillMaxWidth()) { Text("打开钉钉邀请") }
+                    if (openFailed) Text("无法打开邀请，请确认已安装钉钉或浏览器。", color = MaterialTheme.colorScheme.error)
+                }
+                Text("状态码 403 · 事件 ${guide.eventId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = onLogin) { Text("重新登录") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("稍后") } },
+    )
+}
+
 private data class NavTabSpec(
     val label: String,
     val icon: ImageVector,
