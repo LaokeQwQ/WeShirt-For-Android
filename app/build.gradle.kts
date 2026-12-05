@@ -52,7 +52,7 @@ android {
     lint { abortOnError = true; checkReleaseBuilds = true }
 }
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.11.0")
     // Scanner SDKs bring an older Fragment; Activity Result requires a compatible version.
