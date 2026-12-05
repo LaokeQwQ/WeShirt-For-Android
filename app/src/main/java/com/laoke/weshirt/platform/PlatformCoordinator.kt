@@ -86,10 +86,12 @@ class PlatformCoordinator(
         val profile = state.profile ?: return
         lastState = state
         if (!PushRuntime.isSessionActive(app)) PushRuntime.onSessionAvailable(app)
+        PushRuntime.retryRegistrationIfPending(app)
         if (!profile.notifyOn) { LaundryReminders.cancelAll(app); LaundryNotifications(app).clear(); return }
         val active = LinkedHashMap<String, TaskProgress>()
         val permissions = state.access.optJSONObject("permissions")
-        state.tasks.filter { !it.done && !it.isArchived(System.currentTimeMillis()) && !it.isExpired(System.currentTimeMillis()) && it.endAt != null && !LaundryReminders.isConfirmedFinished(app, it.id) }.forEach { task ->
+        val now = System.currentTimeMillis()
+        state.tasks.filter { !it.done && !it.isArchived(now + it.clockOffsetMs) && !it.isExpired(now + it.clockOffsetMs) && it.endAt != null && !LaundryReminders.isConfirmedFinished(app, it.id) }.forEach { task ->
             if (permissions?.optJSONObject("tasks")?.optBoolean("view", true) == false) return@forEach
             if (task.completionConfirmed) { LaundryReminders.confirmFinished(app, task.id); return@forEach }
             val finish = (task.endAt ?: return@forEach) - task.clockOffsetMs
@@ -99,7 +101,8 @@ class PlatformCoordinator(
         state.queues.filter { it.optBoolean("mine") && it.optInt("position") == 1 && !it.optBoolean("uncertain") }.forEach { queue ->
             if (permissions?.optJSONObject("queue")?.optBoolean("view", true) == false) return@forEach
             val machine = state.machines.find { it.id == queue.str("machineId") }
-            val finish = machine?.finishAt?.minus(machine.clockOffsetMs) ?: epoch(queue.str("eta")) ?: return@forEach
+            val fallbackOffset = machine?.clockOffsetMs ?: state.machines.firstOrNull()?.clockOffsetMs ?: 0L
+            val finish = machine?.finishAt?.minus(machine.clockOffsetMs) ?: epoch(queue.str("eta"))?.minus(fallbackOffset) ?: return@forEach
             val id = "queue:${queue.str("id")}"
             active[id] = tracked(id, machine?.name ?: "预约机器", finish, 0L, 3, kind = machine?.kind ?: "washer")
         }
@@ -134,10 +137,14 @@ class PlatformCoordinator(
     private fun tracked(id: String, machine: String, finish: Long, start: Long, leadMinutes: Int,
                         kind: String = "washer", program: String = "", durationMinutes: Int? = null): TaskProgress {
         val previous = runCatching { JSONObject(taskPrefs.getString(id, "{}")!!) }.getOrDefault(JSONObject())
-        val changed = previous.optLong("finish", -1) != finish
+        val previousFinish = previous.optLong("finish", -1L)
+        val changed = previousFinish <= 0L || kotlin.math.abs(previousFinish - finish) > FINISH_JITTER_TOLERANCE_MILLIS
+        val effectiveFinish = if (changed) finish else previousFinish
         val revision = previous.optLong("revision", 0) + if (changed) 1 else 0
-        taskPrefs.edit().putString(id, JSONObject().put("finish", finish).put("revision", revision).toString()).apply()
-        return TaskProgress(id, revision, machine, start, finish, userRequestedTracking = true, leadMinutes = leadMinutes,
+        if (changed || !taskPrefs.contains(id)) {
+            taskPrefs.edit().putString(id, JSONObject().put("finish", effectiveFinish).put("revision", revision).toString()).apply()
+        }
+        return TaskProgress(id, revision, machine, start, effectiveFinish, userRequestedTracking = true, leadMinutes = leadMinutes,
             kind = kind, program = program, durationMinutes = durationMinutes)
     }
 
@@ -145,6 +152,8 @@ class PlatformCoordinator(
     fun clearLocal() { LaundryWidgetRefresh.cancel(app); PushRuntime.clearLocalSession(app); taskPrefs.edit().clear().commit(); lastState = null }
 
     companion object {
+        private const val FINISH_JITTER_TOLERANCE_MILLIS = 5_000L
+
         /** Restores SDK state on a push-started process without constructing a second API client. */
         fun bootstrap(context: Context) {
             val session = SecureSession(context)

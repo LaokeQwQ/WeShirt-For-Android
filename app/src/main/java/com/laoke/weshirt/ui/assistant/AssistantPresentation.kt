@@ -84,6 +84,7 @@ internal fun AssistantWelcome(nick: String?, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun AssistantMessage(mine: Boolean, content: String, modifier: Modifier = Modifier,
+                              streaming: Boolean = false,
                               footer: @Composable ColumnScope.() -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     if (mine) {
@@ -102,7 +103,7 @@ internal fun AssistantMessage(mine: Boolean, content: String, modifier: Modifier
                 AssistantRobot(Modifier.size(25.dp))
                 Text("洗衣助手", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
-            NativeMarkdown(content, assistantReply = true)
+            NativeMarkdown(content, assistantReply = true, streaming = streaming)
             footer()
         }
     }

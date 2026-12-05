@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -47,7 +48,21 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
     var onMetric: ((path: String, elapsedMs: Long, status: Int) -> Unit)? = null
     private val refreshLock = Mutex()
     private fun sharedRefreshLock(origin: String) = refreshLocks.getOrPut("${session.installationId}\u0000$origin") { Mutex() }
-    private val pendingKeys = ConcurrentHashMap<String, String>()
+    private data class PendingKey(val key: String, val createdAt: Long)
+    private val pendingKeys = ConcurrentHashMap<String, PendingKey>()
+    private fun keyDigest(raw: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun pendingIdempotencyKey(signature: String): String {
+        val now = System.currentTimeMillis()
+        pendingKeys.entries.removeIf { now - it.value.createdAt > PENDING_KEY_TTL_MS }
+        if (pendingKeys.size >= MAX_PENDING_KEYS && !pendingKeys.containsKey(signature)) {
+            pendingKeys.entries.minByOrNull { it.value.createdAt }?.key?.let(pendingKeys::remove)
+        }
+        return pendingKeys.compute(signature) { _, existing ->
+            if (existing != null && now - existing.createdAt <= PENDING_KEY_TTL_MS) existing
+            else PendingKey(UUID.randomUUID().toString(), now)
+        }!!.key
+    }
     private val mediaDir = File(cacheDir, "private-media").apply { mkdirs() }
     private val http = client ?: OkHttpClient.Builder().cache(Cache(File(cacheDir, "public-http"), 12L * 1024 * 1024)).connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private val pickupHttp = http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
@@ -97,9 +112,9 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         val token = authorization?.str("accessToken")
         current(origin, version)
         val account = authorization?.optJSONObject("user")?.str("id").orEmpty()
-        val signature = "$origin|$version|$account|$method|$path|${body ?: ""}"
         val mutation = method != "GET" && !path.startsWith("/api/mobile/auth/")
-        val requestKey = key ?: if(mutation) pendingKeys.getOrPut(signature) { UUID.randomUUID().toString() } else null
+        val signature = if (mutation && key == null) keyDigest("$origin|$version|$account|$method|$path|${body ?: ""}") else ""
+        val requestKey = key ?: if (mutation) pendingIdempotencyKey(signature) else null
         try {
             val result = try {
                 raw(origin, path, method, body, token, requestKey).also {
@@ -115,10 +130,10 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
                 raw(origin, path, method, body, renewed.str("accessToken"), requestKey)
                     .also { currentAuthorization(origin, version, renewed) }
             }
-            pendingKeys.remove(signature)
+            if (signature.isNotEmpty()) pendingKeys.remove(signature)
             return result
         } catch (problem: ApiException) {
-            if (problem.status in 400..499 && problem.status != 408 && problem.status != 429) pendingKeys.remove(signature)
+            if (signature.isNotEmpty() && problem.status in 400..499 && problem.status != 408 && problem.status != 429) pendingKeys.remove(signature)
             throw problem
         }
     }
@@ -283,6 +298,7 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         } catch (e: ApiException) {
             throw e
         } catch (e: SocketTimeoutException) {
+            currentCoroutineContext().ensureActive()
             throw ApiException(0, "network_timeout", requestId, "等待服务器响应超时，请重试").apply { initCause(e) }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
@@ -297,14 +313,24 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         val authorization = accessSession(origin, version) ?: throw ApiException(401, "unauthorized", eventId(), "请先登录")
         currentAuthorization(origin, version, authorization)
         val trace = eventId()
-        val request = Request.Builder().url("$origin/api/assistant/transcribe")
-            .header("Authorization", "Bearer " + authorization.str("accessToken"))
-            .header("Accept", "application/json").header("Cache-Control", "no-cache, no-store")
-            .header("X-Request-ID", trace).header("Idempotency-Key", UUID.randomUUID().toString())
-            .post(wav.toRequestBody("audio/wav".toMediaType())).build()
+        val idempotencyKey = UUID.randomUUID().toString()
         val client = http.newBuilder().cache(null).readTimeout(55, TimeUnit.SECONDS).callTimeout(65, TimeUnit.SECONDS).build()
-        val response = execute(request, trace, client)
-        currentAuthorization(origin, version, authorization)
+        suspend fun runOnce(activeAuth: JSONObject): JSONObject {
+            val request = Request.Builder().url("$origin/api/assistant/transcribe")
+                .header("Authorization", "Bearer " + activeAuth.str("accessToken"))
+                .header("Accept", "application/json").header("Cache-Control", "no-cache, no-store")
+                .header("X-Request-ID", trace).header("Idempotency-Key", idempotencyKey)
+                .post(wav.toRequestBody("audio/wav".toMediaType())).build()
+            return execute(request, trace, client).also { currentAuthorization(origin, version, activeAuth) }
+        }
+        val response = try {
+            runOnce(authorization)
+        } catch (problem: ApiException) {
+            if (!problem.isAccessRejection()) throw problem
+            val renewed = refreshSession(origin, version, authorization, rejected = true)
+            currentAuthorization(origin, version, renewed)
+            runOnce(renewed)
+        }
         return response.str("text").trim().take(1000)
             .ifBlank { throw ApiException(422, "transcription_empty", trace, "未识别到文字，请重新录音") }
     }
@@ -314,80 +340,107 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         val authorization = accessSession(origin, version) ?: throw ApiException(401, "unauthorized", eventId(), "请先登录")
         currentAuthorization(origin, version, authorization)
         val trace = eventId()
-        val request = Request.Builder().url(origin + "/api/assistant/chat/stream")
-            .header("Authorization", "Bearer " + authorization.str("accessToken"))
-            .header("Accept", "text/event-stream").header("Cache-Control", "no-cache, no-store")
-            .header("X-Request-ID", trace).header("Idempotency-Key", UUID.randomUUID().toString())
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-        return withContext(Dispatchers.IO) {
-            val call = http.newBuilder().cache(null).readTimeout(60, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false).build().newCall(request)
-            // Closing the page/account must interrupt a blocked read, not wait
-            // for the provider's next token or the socket timeout.
-            val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
-                try { awaitCancellation() } finally { call.cancel() }
-            }
-            var status = 0
-            val started = System.nanoTime()
-            try {
-                call.execute().use { response ->
-                    status = response.code
-                    currentCoroutineContext().ensureActive()
-                    currentAuthorization(origin, version, authorization)
-                    val streamTrace = response.header("X-Event-ID")?.takeIf { it.isNotBlank() } ?: trace
-                    val payload = response.body ?: throw IOException("empty response")
-                    if (!response.isSuccessful) {
-                        val source = payload.source(); source.request(MAX_RESPONSE + 1)
-                        if (source.buffer.size > MAX_RESPONSE) throw ApiException(502, "assistant_stream_invalid", streamTrace, "助手返回数据过大")
-                        val error = runCatching { JSONObject(source.readUtf8()).optJSONObject("error") }.getOrNull()
-                        throw ApiException(response.code, error?.str("code", "http_error") ?: "http_error",
-                            error?.str("eventId", streamTrace) ?: streamTrace, error?.str("message", "助手请求未完成") ?: "助手请求未完成")
-                    }
-                    if (payload.contentType()?.type != "text" || payload.contentType()?.subtype != "event-stream")
-                        throw ApiException(502, "assistant_stream_invalid", streamTrace, "助手暂未返回流式回答，请稍后重试")
-                    val decoder = AssistantSseDecoder(streamTrace)
-                    val source = payload.source()
-                    while (!source.exhausted()) {
-                        currentCoroutineContext().ensureActive()
-                        currentAuthorization(origin, version, authorization)
-                        val line = try { source.readUtf8LineStrict(AssistantSseDecoder.MAX_LINE_BYTES) }
-                        catch (_: java.io.EOFException) { throw ApiException(502, "assistant_stream_interrupted", streamTrace, "回答连接已中断，请刷新聊天记录确认") }
-                        when (val event = decoder.line(line)) {
-                            AssistantStreamEvent.Reset -> onReset()
-                            is AssistantStreamEvent.Delta -> onDelta(event.text)
-                            is AssistantStreamEvent.Done -> {
-                                currentCoroutineContext().ensureActive()
-                                currentAuthorization(origin, version, authorization)
-                                return@withContext event.result
-                            }
-                            null -> Unit
-                        }
-                    }
-                    decoder.end()
-                    throw ApiException(502, "assistant_stream_interrupted", streamTrace, "回答连接已中断，请刷新聊天记录确认")
+        val idempotencyKey = UUID.randomUUID().toString()
+        val payloadBody = body.toString()
+        var streamStarted = false
+        suspend fun runOnce(activeAuth: JSONObject): JSONObject {
+            val request = Request.Builder().url(origin + "/api/assistant/chat/stream")
+                .header("Authorization", "Bearer " + activeAuth.str("accessToken"))
+                .header("Accept", "text/event-stream").header("Cache-Control", "no-cache, no-store")
+                .header("X-Request-ID", trace).header("Idempotency-Key", idempotencyKey)
+                .post(payloadBody.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            return withContext(Dispatchers.IO) {
+                val call = http.newBuilder().cache(null).readTimeout(60, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
+                    .retryOnConnectionFailure(false).build().newCall(request)
+                // Closing the page/account must interrupt a blocked read, not wait
+                // for the provider's next token or the socket timeout.
+                val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try { awaitCancellation() } finally { call.cancel() }
                 }
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (problem: ApiException) { status = problem.status; throw problem }
-            catch (_: SocketTimeoutException) {
-                currentCoroutineContext().ensureActive()
-                throw ApiException(0, "network_timeout", trace, "回答等待超时，已显示的内容尚未确认保存，请刷新聊天记录")
-            } catch (_: IOException) {
-                currentCoroutineContext().ensureActive()
-                throw ApiException(0, "network_error", trace, "回答连接已中断，已显示的内容尚未确认保存，请刷新聊天记录")
-            } finally {
-                cancellation.cancel(); call.cancel()
-                onMetric?.invoke("/api/assistant/chat/stream", ((System.nanoTime() - started) / 1_000_000).coerceIn(0, 120_000), status)
+                var status = 0
+                val started = System.nanoTime()
+                try {
+                    call.execute().use { response ->
+                        status = response.code
+                        currentCoroutineContext().ensureActive()
+                        currentAuthorization(origin, version, activeAuth)
+                        val streamTrace = response.header("X-Event-ID")?.takeIf { it.isNotBlank() } ?: trace
+                        val payload = response.body ?: throw IOException("empty response")
+                        if (!response.isSuccessful) {
+                            val source = payload.source(); source.request(MAX_RESPONSE + 1)
+                            if (source.buffer.size > MAX_RESPONSE) throw ApiException(502, "assistant_stream_invalid", streamTrace, "助手返回数据过大")
+                            val error = runCatching { JSONObject(source.readUtf8()).optJSONObject("error") }.getOrNull()
+                            throw ApiException(response.code, error?.str("code", "http_error") ?: "http_error",
+                                error?.str("eventId", streamTrace) ?: streamTrace, error?.str("message", "助手请求未完成") ?: "助手请求未完成")
+                        }
+                        if (payload.contentType()?.type != "text" || payload.contentType()?.subtype != "event-stream")
+                            throw ApiException(502, "assistant_stream_invalid", streamTrace, "助手暂未返回流式回答，请稍后重试")
+                        streamStarted = true
+                        val decoder = AssistantSseDecoder(streamTrace)
+                        val source = payload.source()
+                        while (!source.exhausted()) {
+                            currentCoroutineContext().ensureActive()
+                            currentAuthorization(origin, version, activeAuth)
+                            val line = try { source.readUtf8LineStrict(AssistantSseDecoder.MAX_LINE_BYTES) }
+                            catch (_: java.io.EOFException) { throw ApiException(502, "assistant_stream_interrupted", streamTrace, "回答连接已中断，请刷新聊天记录确认") }
+                            when (val event = decoder.line(line)) {
+                                AssistantStreamEvent.Reset -> onReset()
+                                is AssistantStreamEvent.Delta -> onDelta(event.text)
+                                is AssistantStreamEvent.Done -> {
+                                    currentCoroutineContext().ensureActive()
+                                    currentAuthorization(origin, version, activeAuth)
+                                    return@withContext event.result
+                                }
+                                null -> Unit
+                            }
+                        }
+                        decoder.end()
+                        throw ApiException(502, "assistant_stream_interrupted", streamTrace, "回答连接已中断，请刷新聊天记录确认")
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (problem: ApiException) { status = problem.status; throw problem }
+                catch (_: SocketTimeoutException) {
+                    currentCoroutineContext().ensureActive()
+                    throw ApiException(0, "network_timeout", trace, "回答等待超时，已显示的内容尚未确认保存，请刷新聊天记录")
+                } catch (_: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    throw ApiException(0, "network_error", trace, "回答连接已中断，已显示的内容尚未确认保存，请刷新聊天记录")
+                } finally {
+                    cancellation.cancel(); call.cancel()
+                    onMetric?.invoke("/api/assistant/chat/stream", ((System.nanoTime() - started) / 1_000_000).coerceIn(0, 120_000), status)
+                }
             }
+        }
+        return try {
+            runOnce(authorization)
+        } catch (problem: ApiException) {
+            if (streamStarted || !problem.isAccessRejection()) throw problem
+            val renewed = refreshSession(origin, version, authorization, rejected = true)
+            currentAuthorization(origin, version, renewed)
+            runOnce(renewed)
         }
     }
     suspend fun mediaToken(): String? { val (origin,version) = snapshot(); return accessSession(origin,version)?.str("accessToken") }
+    internal fun channelTicketTtlMillis(config: JSONObject, nowMs: Long = System.currentTimeMillis()): Long {
+        if (config.has("expiresIn") && !config.isNull("expiresIn")) {
+            return config.optLong("expiresIn", -1L)
+        }
+        if (config.has("serverNow") && !config.isNull("serverNow")) {
+            val serverNow = config.optLong("serverNow", -1L).takeIf { it > 0L }
+                ?: epoch(config.str("serverNow"))
+                ?: return -1L
+            return config.optLong("expiresAt") - serverNow
+        }
+        return config.optLong("expiresAt") - nowMs
+    }
     /** Only a short-lived channel ticket is sent to the configured relay, never an access token. */
     fun channelSocket(config: JSONObject, listener: okhttp3.WebSocketListener): okhttp3.WebSocket {
         val (origin, version) = snapshot()
         val address = config.str("url")
         val url = address.replaceFirst("wss:", "https:").toHttpUrlOrNull()
         require(address.startsWith("wss://") && url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
-        require(config.str("protocol") == "weshirt.channel.v1" && config.str("ticket").length in 1..4096 && config.optLong("expiresAt") - System.currentTimeMillis() in 1..120_000)
+        val ttl = channelTicketTtlMillis(config)
+        require(config.str("protocol") == "weshirt.channel.v1" && config.str("ticket").length in 1..4096 && ttl in 1..120_000)
         val guarded = object : okhttp3.WebSocketListener() {
             fun valid(socket: okhttp3.WebSocket): Boolean = try { current(origin, version); true } catch (_: CancellationException) { socket.cancel(); false }
             override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) { if (valid(webSocket)) listener.onOpen(webSocket, response) }
@@ -400,12 +453,27 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         return http.newWebSocket(Request.Builder().url(address).header("Origin", origin).header("Sec-WebSocket-Protocol", "weshirt.channel.v1").build(), guarded)
     }
     suspend fun upload(path: String, bytes: ByteArray, mime: String): JSONObject {
-        require(path.startsWith("/api/messages/") && !path.contains("..") && bytes.size <= 8 * 1024 * 1024)
+        require(path.startsWith("/api/messages/") && !path.contains("..") && bytes.size <= MAX_UPLOAD_BYTES)
         val (origin,version) = snapshot()
         val authorization = accessSession(origin,version) ?: throw ApiException(401,"unauthorized",eventId(),"请先登录")
-        val token = authorization.str("accessToken")
         current(origin,version)
-        return execute(Request.Builder().url(origin + path).header("Authorization","Bearer $token").header("Cache-Control","no-store").header("Idempotency-Key",UUID.randomUUID().toString()).post(bytes.toRequestBody(mime.toMediaType())).build(),eventId()).also { currentAuthorization(origin,version,authorization) }
+        val idempotencyKey = UUID.randomUUID().toString()
+        suspend fun runOnce(activeAuth: JSONObject): JSONObject = execute(
+            Request.Builder().url(origin + path)
+                .header("Authorization", "Bearer " + activeAuth.str("accessToken"))
+                .header("Cache-Control", "no-store")
+                .header("Idempotency-Key", idempotencyKey)
+                .post(bytes.toRequestBody(mime.toMediaType())).build(),
+            eventId(),
+        ).also { currentAuthorization(origin, version, activeAuth) }
+        return try {
+            runOnce(authorization)
+        } catch (problem: ApiException) {
+            if (!problem.isAccessRejection()) throw problem
+            val renewed = refreshSession(origin, version, authorization, rejected = true)
+            currentAuthorization(origin, version, renewed)
+            runOnce(renewed)
+        }
     }
     fun encoded(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
     /** Export is kept in memory until a user-selected document is written. */
@@ -413,19 +481,23 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
         require(path.substringBefore('?') in setOf("/api/admin/audit-logs.csv", "/api/admin/users.csv") && !path.contains("..") && !path.contains('#'))
         val (origin, version) = snapshot()
         val authorization = accessSession(origin, version) ?: throw ApiException(401, "unauthorized", eventId(), "请先登录")
-        val token = authorization.str("accessToken")
         current(origin, version)
         val trace = eventId()
-        try {
-            return withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url(origin + path).header("Authorization", "Bearer $token")
-                    .header("Cache-Control", "no-store").header("Accept", "text/csv").header("X-Request-ID", trace).build()).execute().use { response ->
+        suspend fun runOnce(activeAuth: JSONObject): String = withContext(Dispatchers.IO) {
+            val call = http.newCall(Request.Builder().url(origin + path)
+                .header("Authorization", "Bearer " + activeAuth.str("accessToken"))
+                .header("Cache-Control", "no-store").header("Accept", "text/csv").header("X-Request-ID", trace).build())
+            val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { call.cancel() }
+            }
+            try {
+                call.execute().use { response ->
                     val body = response.body ?: throw IOException("empty response")
                     if (body.contentLength() > MAX_RESPONSE) throw IOException("oversized response")
                     val source = body.source(); source.request(MAX_RESPONSE + 1)
                     if (source.buffer.size > MAX_RESPONSE) throw IOException("oversized response")
                     val text = body.string()
-                    currentAuthorization(origin, version, authorization)
+                    currentAuthorization(origin, version, activeAuth)
                     if (!response.isSuccessful) {
                         val error = runCatching { JSONObject(text).optJSONObject("error") }.getOrNull()
                         throw ApiException(response.code, error?.str("code", "export_failed") ?: "export_failed",
@@ -435,43 +507,100 @@ class ApiClient(private val session: SessionStore, cacheDir: File, client: OkHtt
                     if (response.body?.contentType()?.subtype?.contains("csv") != true) throw ApiException(502, "invalid_export", trace, "文件导出格式异常")
                     text
                 }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (problem: ApiException) { throw problem }
+            catch (_: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw ApiException(0, "export_failed", trace, "文件导出未完成，请重试")
+            } finally {
+                cancellation.cancel()
             }
+        }
+        return try {
+            runOnce(authorization)
         } catch (cancel: CancellationException) { throw cancel }
         catch (problem: ApiException) {
-            if (problem.isAccessRejection()) refreshSession(origin, version, authorization, rejected = true)
-            throw problem
+            if (!problem.isAccessRejection()) throw problem
+            val renewed = refreshSession(origin, version, authorization, rejected = true)
+            currentAuthorization(origin, version, renewed)
+            runOnce(renewed)
         }
-        catch (_: IOException) { throw ApiException(0, "export_failed", trace, "文件导出未完成，请重试") }
     }
     fun clearMedia() { mediaDir.listFiles()?.forEach { it.delete() } }
     suspend fun downloadMedia(mediaId: String, maxBytes: Long = 8L * 1024 * 1024): File {
         require(mediaId.matches(Regex("[A-Za-z0-9_-]{1,100}")) && maxBytes in 1..8L*1024*1024)
         val (origin,version) = snapshot()
         val authorization = accessSession(origin,version) ?: throw ApiException(401,"unauthorized",eventId(),"请先登录")
-        val token = authorization.str("accessToken")
         current(origin,version)
-        val temp = File(mediaDir, UUID.randomUUID().toString())
-        return try { withContext(Dispatchers.IO) {
-            val trace = eventId()
-            try {
-                http.newCall(Request.Builder().url("$origin/api/messages/media/${encoded(mediaId)}").header("Authorization","Bearer $token").header("Cache-Control","no-store").build()).execute().use { response ->
-                    if(!response.isSuccessful) throw ApiException(response.code,"media_unavailable",response.header("X-Event-ID") ?: trace,"附件暂不可用")
-                    val body = response.body ?: throw IOException("No attachment")
-                    if(body.contentLength() > maxBytes) throw IOException("Attachment too large")
-                    body.byteStream().use { input -> temp.outputStream().use { output ->
-                        val buffer = ByteArray(16*1024); var total = 0L
-                        while(true) { val count = input.read(buffer); if(count < 0) break; total += count; if(total > maxBytes) throw IOException("Attachment too large"); currentAuthorization(origin,version,authorization); output.write(buffer,0,count) }
-                    } }
+        suspend fun runOnce(activeAuth: JSONObject): File {
+            val temp = File(mediaDir, UUID.randomUUID().toString())
+            return try {
+                withContext(Dispatchers.IO) {
+                    val trace = eventId()
+                    val call = http.newCall(Request.Builder().url("$origin/api/messages/media/${encoded(mediaId)}")
+                        .header("Authorization", "Bearer " + activeAuth.str("accessToken"))
+                        .header("Cache-Control", "no-store").build())
+                    val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try { awaitCancellation() } finally { call.cancel() }
+                    }
+                    try {
+                        call.execute().use { response ->
+                            if (!response.isSuccessful) {
+                                val error = runCatching {
+                                    response.body?.let { body ->
+                                        val source = body.source(); source.request(64 * 1024)
+                                        JSONObject(source.readUtf8()).optJSONObject("error")
+                                    }
+                                }.getOrNull()
+                                val defaultCode = if (response.code == 401) "unauthorized" else "media_unavailable"
+                                throw ApiException(response.code, error?.str("code", defaultCode) ?: defaultCode,
+                                    error?.str("eventId", response.header("X-Event-ID") ?: trace) ?: (response.header("X-Event-ID") ?: trace),
+                                    error?.str("message", "附件暂不可用") ?: "附件暂不可用")
+                            }
+                            val body = response.body ?: throw IOException("No attachment")
+                            if (body.contentLength() > maxBytes) throw IOException("Attachment too large")
+                            body.byteStream().use { input -> temp.outputStream().use { output ->
+                                val buffer = ByteArray(16 * 1024); var total = 0L
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = input.read(buffer); if (count < 0) break
+                                    total += count
+                                    if (total > maxBytes) throw IOException("Attachment too large")
+                                    currentAuthorization(origin, version, activeAuth)
+                                    output.write(buffer, 0, count)
+                                }
+                            } }
+                        }
+                        currentAuthorization(origin, version, activeAuth); temp
+                    } catch (e: CancellationException) { temp.delete(); throw e }
+                    catch (e: ApiException) { temp.delete(); throw e }
+                    catch (_: IOException) {
+                        temp.delete()
+                        currentCoroutineContext().ensureActive()
+                        throw ApiException(0, "media_error", trace, "附件下载未完成")
+                    } finally {
+                        cancellation.cancel()
+                    }
                 }
-                currentAuthorization(origin,version,authorization); temp
-            } catch(e: CancellationException) { temp.delete(); throw e } catch(e: ApiException) { temp.delete(); throw e } catch(_: IOException) { temp.delete(); throw ApiException(0,"media_error",trace,"附件下载未完成") }
-        } } catch (cancel: CancellationException) { temp.delete(); throw cancel }
+            } catch (cancel: CancellationException) { temp.delete(); throw cancel }
+        }
+        return try {
+            runOnce(authorization)
+        } catch (problem: ApiException) {
+            if (!problem.isAccessRejection()) throw problem
+            val renewed = refreshSession(origin, version, authorization, rejected = true)
+            currentAuthorization(origin, version, renewed)
+            runOnce(renewed)
+        }
     }
     private fun eventId() = "client_" + UUID.randomUUID().toString().replace("-", "")
     companion object {
         private val PICKUP_PATH = Regex("/api/tasks/[^/?#]+/take")
         private val PUBLIC_DORM = Regex("[a-z][a-z0-9_-]{0,63}")
         private const val MAX_RESPONSE = 2L * 1024 * 1024
+        internal const val MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+        private const val MAX_PENDING_KEYS = 64
+        private const val PENDING_KEY_TTL_MS = 10 * 60_000L
         private val refreshLocks = ConcurrentHashMap<String, Mutex>()
     }
 }

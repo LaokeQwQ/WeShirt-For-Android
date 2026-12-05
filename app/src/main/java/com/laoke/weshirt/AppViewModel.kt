@@ -48,6 +48,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     private var publicBoardRevision = 0L
     private val mutationMutex = Mutex()
     private val laundryCacheMutex = Mutex()
+    private val platformSyncMutex = Mutex()
     private val laundryCacheRevision = java.util.concurrent.atomic.AtomicLong()
     private val generation = java.util.concurrent.atomic.AtomicInteger(0)
     private val notificationIntent = java.util.concurrent.atomic.AtomicLong(0)
@@ -110,10 +111,11 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 if (api.sessionFence() != invalidated || generation.get() != account || session.read() != null) return@launch
                 generation.incrementAndGet()
                 resetChannelRequests(); metadata.clear(); assistantPreloader.clear()
+                clearLocalTaskReceipts()
                 platform.clearLocal()
                 coil.Coil.imageLoader(app).memoryCache?.clear()
                 _state.update { it.clearChannelData().copy(profile = null, tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false,
-                    savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, queueNotices = emptyList(), social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
+                    savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, queueNotices = emptyList(), social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
                 refresh()
             }
         }
@@ -122,12 +124,12 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         refresh()
     }
     fun platformSessionChanged() {
-        generation.incrementAndGet(); metadata.clear(); resetChannelRequests(); assistantPreloader.clear(); platform.sessionChanged()
+        generation.incrementAndGet(); metadata.clear(); resetChannelRequests(); assistantPreloader.clear(); clearLocalTaskReceipts(); platform.sessionChanged()
         val restoring = session.read() != null
         val cachedProfile = api.cachedProfile()
         val cachedLaundry = if (restoring && cachedProfile != null) session.readLaundry(api.baseUrl) else null
         _state.update { it.clearChannelData().copy(profile = cachedProfile,
-            tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false, social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), assistant = AssistantSnapshot(),
+            tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false, social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(),
             authReady = !restoring, sessionRestoring = restoring, authError = null,
             savedLaundryTasks = cachedLaundry?.tasks.orEmpty(), savedLaundrySyncedAt = cachedLaundry?.syncedAt) }
         _state.update { it.copy(notificationsOn = platform.notificationsEnabled) }
@@ -172,14 +174,16 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     fun configure(endpoint: String) {
         if (!BuildConfig.DEBUG) return message("服务由应用内置，无需设置地址")
         val url = api.validEndpoint(endpoint) ?: return message("请输入完整的 HTTPS 服务地址，不含路径、账号或参数")
-        mutate(null) {
+        mutate(null, wait = true, allowRestoring = true) {
             if (url != api.baseUrl) {
                 generation.incrementAndGet()
                 telemetryBuffer.clear()
+                clearLocalTaskReceipts()
                 com.laoke.weshirt.platform.login.DingTalkLoginBridge.clear(getApplication())
                 getApplication<Application>().getSharedPreferences("native_login_origin", 0).edit().clear().commit()
                 platform.beforeSessionCleared()
                 session.clear()
+                coil.Coil.imageLoader(getApplication()).memoryCache?.clear()
                 _state.update { AppState(endpoint = url, appearance = it.appearance, palette = it.palette, notificationsOn = platform.notificationsEnabled, announcementsOn = prefs.getBoolean("announcements", true)) }
             }
             api.baseUrl = url; prefs.edit().putString("endpoint", url).apply()
@@ -258,7 +262,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             }
         } finally { if (version == generation.get()) {
             _state.update { it.copy(loading = false) }
-            platform.synchronizeWidget(_state.value)
+            synchronizeWidgetOffMain(version, _state.value)
         } }
     }
     private suspend fun refreshPublicBoard(version: Int, building: String) = coroutineScope {
@@ -286,17 +290,22 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             if (!currentRoom()) return@coroutineScope
             cachedRead?.cancel()
             val before = _state.value
-            val board = preferLatestBoard(incoming, building, before.building, before.machines, before.updatedAt)
+            val latest = preferLatestBoard(incoming, building, before.building, before.machines, before.updatedAt)
+            val now = System.currentTimeMillis()
+            val board = latest.copy(machines = applyReleasedOccupancies(latest.machines, version, now))
             _state.update { it.copy(machines = board.machines, updatedAt = board.updatedAt, boardWarning = board.warning, boardFromCache = false, error = null) }
-            platform.synchronizeWidget(_state.value)
+            synchronizeWidgetOffMain(version, _state.value)
             if (board.updatedAt != null || board.machines.isNotEmpty()) launch(Dispatchers.IO) {
                 publicRooms.save(origin, building, board)
             }
             val occupancy = occupancyRead.await()
             if (currentRoom()) {
-                occupancy.getOrNull()?.let { rows -> _state.update { current -> current.copy(machines = current.machines.map { machine ->
-                    machine.withPublicOccupancy(rows.optJSONObject(machine.id))
-                }) } }
+                occupancy.getOrNull()?.let { rows ->
+                    val checkedAt = System.currentTimeMillis()
+                    _state.update { current -> current.copy(machines = current.machines.map { machine ->
+                        applyLiveOccupancy(machine, rows.optJSONObject(machine.id), version, checkedAt)
+                    }) }
+                }
                 occupancy.exceptionOrNull()?.let { problem -> _state.update {
                     it.copy(boardWarning = listOfNotNull(it.boardWarning, "公开登记信息暂未更新。", problem.message).joinToString("\n"))
                 } }
@@ -307,7 +316,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             if (currentRoom()) {
                 _state.update { it.copy(boardWarning = (if (it.machines.isNotEmpty())
                     "当前显示上次公开状态，更新暂未完成，请以现场为准。\n" else "机器状态暂未获取，可重试。\n") + problem.message.orEmpty()) }
-                platform.synchronizeWidget(_state.value)
+                synchronizeWidgetOffMain(version, _state.value)
             }
         } finally {
             cachedRead?.cancel()
@@ -395,7 +404,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 announcements = if (settings.optBoolean("enabled", true) && prefs.getBoolean("announcements", true)) it.announcements else emptyList()) } }
             optionalRefresh { loadNoticesNow(version) }
             if (_state.value.tab == 1) optionalRefresh { loadSocialNow(version) }
-            if (version == generation.get()) platform.synchronize(_state.value)
+            if (version == generation.get()) synchronizePlatformOffMain(version, _state.value)
             refreshAnnouncements(version, announcementPrefs)
             val problem = results.firstNotNullOfOrNull { it.exceptionOrNull() }
             if (version == generation.get() && problem != null) _state.update { it.copy(error = "部分账号信息暂未刷新。\n" + problem.message.orEmpty()) }
@@ -472,7 +481,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         // These endpoints may straddle the same platform sync. Re-read only
         // private tasks once when the newer room actually disagrees.
         if (refreshTasks(version, taskRevision, mayReadTasks = true).isSuccess && version == generation.get())
-            platform.synchronize(_state.value)
+            synchronizePlatformOffMain(version, _state.value)
     }
 
     private suspend fun refreshAnnouncements(version: Int, settings: JSONObject?) {
@@ -509,7 +518,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     fun dismissAnnouncement(permanent: Boolean) = mutate(null) {
         val a = _state.value.announcements.firstOrNull() ?: return@mutate
         if(permanent) {
-            if(_state.value.profile != null) api.call("/api/user/announcements", "PATCH", JSONObject().put("dismiss", JSONObject().put("id", a.str("id")).put("version", a.get("version"))))
+            if(_state.value.profile != null) api.call("/api/user/announcements", "PATCH", JSONObject().put("dismiss", JSONObject().put("id", a.str("id")).put("version", a.opt("version") ?: "")))
             prefs.edit().putString("dismiss.${_state.value.profile?.id ?: "guest"}.${a.str("id")}", a.str("version")).apply()
         }
         seenAnnouncements.add(a.str("id") + ":" + a.str("version")); _state.update { it.copy(announcements = it.announcements.drop(1)) }
@@ -529,8 +538,68 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
     }
     private var taskRevision = 0L
     private data class TaskRegistrationReceipt(val generation: Int, val at: Long)
+    private data class ReleasedOccupancy(val generation: Int, val owner: String, val at: Long)
     private val taskRegistrationReceipts = mutableMapOf<String, TaskRegistrationReceipt>()
     private val deletedTaskReceipts = mutableMapOf<String, TaskRegistrationReceipt>()
+    private val releasedOccupancies = mutableMapOf<String, ReleasedOccupancy>()
+
+    private fun clearLocalTaskReceipts() {
+        taskRegistrationReceipts.clear()
+        deletedTaskReceipts.clear()
+        releasedOccupancies.clear()
+        laundryTimingCatchUp = null
+    }
+
+    private fun pruneReleasedOccupancies(version: Int, now: Long) {
+        releasedOccupancies.entries.removeAll {
+            it.value.generation != version || now - it.value.at !in 0L until OCCUPANCY_RELEASE_TTL_MILLIS
+        }
+    }
+
+    private fun applyReleasedOccupancies(machines: List<Machine>, version: Int, now: Long): List<Machine> {
+        pruneReleasedOccupancies(version, now)
+        if (releasedOccupancies.isEmpty()) return machines
+        return machines.map { machine ->
+            val released = releasedOccupancies[machine.id]
+            if (released != null && (machine.occupantId.isBlank() || machine.occupantId == released.owner))
+                machine.withPublicOccupancy(null)
+            else machine
+        }
+    }
+
+    private fun applyLiveOccupancy(machine: Machine, row: JSONObject?, version: Int, now: Long): Machine {
+        pruneReleasedOccupancies(version, now)
+        val released = releasedOccupancies[machine.id]
+        if (released != null) {
+            val rowOwner = row?.str("userId").orEmpty()
+            if (row == null) {
+                releasedOccupancies.remove(machine.id)
+                return machine.withPublicOccupancy(null)
+            }
+            if (rowOwner.isNotBlank() && rowOwner != released.owner) {
+                releasedOccupancies.remove(machine.id)
+                return machine.withPublicOccupancy(row)
+            }
+            return machine.withPublicOccupancy(null)
+        }
+        return machine.withPublicOccupancy(row)
+    }
+
+    private suspend fun synchronizePlatformOffMain(version: Int, snapshot: AppState, confirmedRemoval: Boolean = false) {
+        withContext(Dispatchers.IO) {
+            platformSyncMutex.withLock {
+                if (version == generation.get()) platform.synchronize(snapshot, confirmedRemoval = confirmedRemoval)
+            }
+        }
+    }
+
+    private suspend fun synchronizeWidgetOffMain(version: Int, snapshot: AppState, acknowledgedTaskId: String? = null, confirmedRemoval: Boolean = false) {
+        withContext(Dispatchers.IO) {
+            platformSyncMutex.withLock {
+                if (version == generation.get()) platform.synchronizeWidget(snapshot, acknowledgedTaskId = acknowledgedTaskId, confirmedRemoval = confirmedRemoval)
+            }
+        }
+    }
     private fun persistCurrentLaundry() {
         val current = _state.value
         val syncedAt = current.tasksUpdatedAt ?: return
@@ -614,7 +683,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                     now.copy(tasks = listOf(timed) + now.tasks.filterNot { it.id == timed.id },
                         tasksUpdatedAt = acknowledgedAt, tasksRefreshFailed = false)
                 }
-                platform.synchronizeWidget(_state.value, acknowledgedTaskId = task.id)
+                synchronizeWidgetOffMain(version, _state.value, acknowledgedTaskId = task.id)
                 persistCurrentLaundry()
             }
             message("登记成功")
@@ -647,7 +716,6 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         val result = api.call("/api/user/test-notify", "POST", mobileTestNotificationBody(session.installationId))
         message(mobileTestNotificationMessage(result))
     }
-    fun queue(machine: Machine) = mutate("已加入队列；提醒以设备实际状态为准") { api.call("/api/queue", "POST", JSONObject().put("machineId", machine.id).put("dorm", _state.value.building).put("durationMin", if(machine.kind == "dryer") 60 else 30)) }
     fun take(taskId: String, requireElapsed: Boolean = false, onSuccess: () -> Unit,
              onFailure: (String) -> Unit): Job = viewModelScope.launch {
         val initial = _state.value
@@ -690,19 +758,21 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 taskRevision++
                 publicBoardRevision++
                 val released = response.optBoolean("occupancyReleased")
+                val takenAt = System.currentTimeMillis()
+                if (released) releasedOccupancies[task.machineId] = ReleasedOccupancy(version, owner, takenAt)
                 _state.update { state -> state.copy(tasks = state.tasks.map {
                     if (it.id == taskId) it.copy(done = true, takeState = "taken") else it
                 }, machines = if (released) state.machines.map { machine ->
                     if (machine.id == task.machineId && (machine.occupantId.isBlank() || machine.occupantId == owner)) machine.withPublicOccupancy(null)
                     else machine
-                } else state.machines, tasksUpdatedAt = System.currentTimeMillis(), tasksRefreshFailed = false) }
+                } else state.machines, tasksUpdatedAt = takenAt, tasksRefreshFailed = false) }
                 persistCurrentLaundry()
             }
             message("已确认取衣")
             onSuccess()
             viewModelScope.launch {
                 if (currentAccount()) {
-                    platform.synchronize(_state.value, confirmedRemoval = true)
+                    synchronizePlatformOffMain(version, _state.value, confirmedRemoval = true)
                     refreshTasks(version, taskRevision, mayReadTasks = true)
                 }
             }
@@ -742,23 +812,35 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         try {
             if (_state.value.access.optJSONObject("permissions")?.optJSONObject("tasks")?.optBoolean("operate", true) == false)
                 throw failure(403, "forbidden", "当前账号没有删除登记权限")
-            if (_state.value.tasks.none { it.id == taskId })
-                throw failure(409, "task_changed", "登记状态已变化，请刷新后重试")
+            val existingTask = _state.value.tasks.find { it.id == taskId }
+                ?: throw failure(409, "task_changed", "登记状态已变化，请刷新后重试")
             val response = api.call("/api/tasks/${api.encoded(taskId)}", "DELETE")
             if (!currentAccount()) return@launch
             if (!response.optBoolean("ok"))
                 throw failure(502, "delete_receipt_invalid", "暂未收到删除确认，请刷新查看后重试")
             val now = System.currentTimeMillis()
+            val released = if (response.has("occupancyReleased")) response.optBoolean("occupancyReleased")
+                else _state.value.machines.any { it.id == existingTask.machineId && it.occupantId == owner }
             taskRevision++
+            if (released) {
+                publicBoardRevision++
+                releasedOccupancies[existingTask.machineId] = ReleasedOccupancy(version, owner, now)
+            }
             taskRegistrationReceipts.remove(taskId)
             deletedTaskReceipts[taskId] = TaskRegistrationReceipt(version, now)
-            _state.update { state -> state.copy(tasks = state.tasks.filterNot { it.id == taskId },
-                tasksUpdatedAt = now, tasksRefreshFailed = false) }
+            _state.update { state -> state.copy(
+                tasks = state.tasks.filterNot { it.id == taskId },
+                machines = if (released) state.machines.map { machine ->
+                    if (machine.id == existingTask.machineId && (machine.occupantId.isBlank() || machine.occupantId == owner)) machine.withPublicOccupancy(null)
+                    else machine
+                } else state.machines,
+                tasksUpdatedAt = now, tasksRefreshFailed = false,
+            ) }
             persistCurrentLaundry()
             message("登记已删除")
             onSuccess()
             viewModelScope.launch {
-                if (currentAccount()) platform.synchronize(_state.value, confirmedRemoval = true)
+                if (currentAccount()) synchronizePlatformOffMain(version, _state.value, confirmedRemoval = true)
             }
             refresh(afterCurrent = true)
         } catch (cancel: CancellationException) { throw cancel }
@@ -770,7 +852,6 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
         }
     }
 
-    fun cancelQueue(machineId: String) = mutate("已取消排队") { api.call("/api/queue?machineId=${api.encoded(machineId)}", "DELETE") }
     fun nick(value: String) = mutate { api.call("/api/user/profile", "POST", JSONObject().put("nick", value)) }
     fun randomNick(callback: (String) -> Unit) = mutate(null) { val j=api.call("/api/user/random?field=nick"); callback(j.str("nick", j.str("value"))) }
     fun toggleAnnouncements(value: Boolean): kotlinx.coroutines.Job {
@@ -814,7 +895,6 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             }
         }
     }
-    fun saveReminders(enabled: Boolean, start: String, end: String) = mutate { api.call("/api/user/laundry-preferences", "PATCH", JSONObject().put("enabled", enabled).put("favorites", JSONArray(_state.value.favorites.toList())).put("timeWindows", JSONArray().put(JSONObject().put("start", start).put("end", end).put("days", JSONArray(listOf(1,2,3,4,5,6,7)))))) }
     fun channel(code: String, machineId: String? = null) {
         val targetMachine = machineId.orEmpty()
         _state.update {
@@ -998,25 +1078,13 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 messageLoad = ChannelLoadState.Loaded)
         }
     }
-    fun sendMessage(text: String, reply: String?, mentions: List<String>, all: Boolean) = mutate(null) {
-        val scope = messageScope() ?: return@mutate
-        val body = JSONObject().put("channel", scope.channel).put("text", text).put("replyTo", reply).put("mentions", JSONArray(mentions)).put("mentionAll", all)
-        if (scope.machineId.isNotBlank()) body.put("machineId", scope.machineId)
-        api.call("/api/messages", "POST", body)
-        if (messageScope() == scope) refreshMessages()
-    }
     fun report(message: Message) = mutate("举报已提交管理员") { api.call("/api/messages/${api.encoded(message.id)}/report", "POST", JSONObject().put("reason", "other").put("detail", "用户通过原生客户端举报")) }
     private suspend fun loadSocialNow(version: Int) {
         val social = api.call("/api/social"); val pickups = api.call("/api/social/pickups"); social.put("receivedPickups", pickups.optJSONArray("received")); social.put("sentPickups", pickups.optJSONArray("sent")); val queue = api.call("/api/queue?dorm=${api.encoded(_state.value.building)}")
         if(version == generation.get()) _state.update { it.copy(social = social, queues = queue.optJSONArray("queue")?.objects().orEmpty()) }
     }
-    fun pickup(friend: String, task: String) = mutate("代取请求已发送") { api.call("/api/social/pickup", "POST", JSONObject().put("friendId", friend).put("taskId", task)) }
-    fun respondPickup(id: String, action: String) = mutate { api.call("/api/social/pickups/${api.encoded(id)}/respond", "POST", JSONObject().put("action", action)) }
-    fun invite(callback: (String) -> Unit) = mutate(null) { val j = api.call("/api/social/invite", "POST", JSONObject().put("kind", "friend")); callback(j.str("url", j.str("link", j.str("ticket")))) }
-    fun acceptInvite(ticket: String) = mutate("朋友已绑定") { api.call("/api/social/accept", "POST", JSONObject().put("ticket", ticket)) }
-    fun assistant(text: String, callback: (String) -> Unit) = mutate(null) { val j = api.call("/api/assistant/chat", "POST", JSONObject().put("input", text)); callback(j.str("reply", j.str("message"))) }
-    fun logout() = mutate("已退出登录", allowRestoring = true) {
-        generation.incrementAndGet(); resetChannelRequests(); metadata.clear(); assistantPreloader.clear()
+    fun logout() = mutate("已退出登录", wait = true, allowRestoring = true) {
+        generation.incrementAndGet(); resetChannelRequests(); metadata.clear(); assistantPreloader.clear(); clearLocalTaskReceipts()
         prefs.edit().remove("pendingGuestNotifyEnable").commit()
         com.laoke.weshirt.platform.login.DingTalkLoginBridge.clear(getApplication())
         try {
@@ -1024,8 +1092,13 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             api.logout()
         } finally {
             session.clear(); platform.clearLocal()
+            coil.Coil.imageLoader(getApplication()).memoryCache?.clear()
             _state.update { it.clearChannelData().copy(profile = null, tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false,
-                savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, social = JSONObject(), access = JSONObject(), queueNotices = emptyList(), favorites = emptySet(), assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
+                savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, social = JSONObject(), access = JSONObject(), queueNotices = emptyList(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
         }
+    }
+
+    companion object {
+        private const val OCCUPANCY_RELEASE_TTL_MILLIS = 60_000L
     }
 }

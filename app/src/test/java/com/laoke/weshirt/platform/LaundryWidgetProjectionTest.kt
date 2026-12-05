@@ -111,6 +111,15 @@ class LaundryWidgetProjectionTest {
         assertFalse(LaundryWidgetState.isRunning(confirmed, now))
     }
 
+    @Test fun knownDurationMinutesSuppliesStartWhenExplicitStartIsAbsent() {
+        val inferred = projectLaundryWidget(
+            state().copy(tasks = listOf(task.copy(startAt = null, createdAt = null, minutes = 20))),
+            now,
+        )!!
+        assertEquals(now - 600_000, inferred.taskStartedAtMillis)
+        assertEquals(50, LaundryWidgetState.progressPercent(inferred, now))
+    }
+
     @Test fun onlyCurrentRecordsAreSelectedAndTheirLifecycleUsesServerClock() {
         val done = task.copy(id = "done", done = true)
         val archived = task.copy(id = "archived", archived = true)

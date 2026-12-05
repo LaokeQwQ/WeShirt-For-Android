@@ -26,13 +26,15 @@ class PublicRoomCache(
         val value = JSONObject(source.readText())
         val age = now() - value.getLong("savedAt")
         if (value.str("origin") != origin || value.str("building") != building || age < 0) return null
-        val archived = age > 30 * 60_000L
+        val updatedAt = value.optLong("updatedAt", 0L)
+        val boardStale = value.optBoolean("stale", false)
+        val archived = age > 30 * 60_000L || boardStale || (updatedAt > 0L && now() - updatedAt > 30 * 60_000L)
         val machines = value.getJSONArray("machines").objects().map { row ->
-            val machine = Machine.parse(row).copy(clockOffsetMs = row.optLong("clockOffsetMs"))
+            val machine = Machine.parse(row).copy(clockOffsetMs = row.optLong("clockOffsetMs"), timingStale = archived || row.optBoolean("timingStale"))
             if (archived) machine.copy(state = "unknown", finishAt = null, suspectedUncollected = false, estimated = false) else machine
         }
         if (machines.any { it.id.isBlank() } || machines.map { it.id }.distinct().size != machines.size) return null
-        BoardSnapshot(machines, value.optLong("updatedAt").takeIf { !archived && it > 0 }, HISTORICAL_BOARD_LOADING_MESSAGE)
+        BoardSnapshot(machines, updatedAt.takeIf { !archived && it > 0 }, HISTORICAL_BOARD_LOADING_MESSAGE, stale = archived || boardStale)
     }.getOrNull()
     fun save(origin: String, building: String, board: BoardSnapshot) { runCatching {
         if (origin.isBlank() || building.isBlank()) return
@@ -41,9 +43,9 @@ class PublicRoomCache(
             .put("finishAt", machine.finishAt?.let { java.time.Instant.ofEpochMilli(it).toString() })
             .put("floorCode", machine.floorCode).put("floorName", machine.floorName).put("originalName", machine.originalName)
             .put("remarkName", machine.remarkName).put("suspectedUncollected", machine.suspectedUncollected)
-            .put("estimated", machine.estimated).put("clockOffsetMs", machine.clockOffsetMs) }
+            .put("estimated", machine.estimated).put("clockOffsetMs", machine.clockOffsetMs).put("timingStale", machine.timingStale) }
         val value = JSONObject().put("origin", origin).put("building", building).put("savedAt", now())
-            .put("updatedAt", board.updatedAt).put("machines", JSONArray(rows)).toString()
+            .put("updatedAt", board.updatedAt).put("stale", board.stale).put("machines", JSONArray(rows)).toString()
         if (value.toByteArray().size > 512_000) return
         directory.mkdirs()
         val target = file(directory, origin, building)

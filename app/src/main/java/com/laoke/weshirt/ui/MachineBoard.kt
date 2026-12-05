@@ -24,12 +24,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.data.Machine
 import com.laoke.weshirt.data.MachineBoardState
 import com.laoke.weshirt.data.MachineBoardStatus
+import com.laoke.weshirt.data.formatStaleDuration
 import com.laoke.weshirt.data.machineBoardStatus
 import com.laoke.weshirt.data.sortMachinesByAvailability
 import java.time.Instant
@@ -69,7 +70,8 @@ internal fun machineBoardSummary(machines: List<Machine>) = MachineBoardSummary(
     machines.count { it.state == "faulty" }
 )
 
-internal fun machineBoardStaleMinutes(updatedAt: Long?, now: Long): Long? = updatedAt?.let { ((now - it).coerceAtLeast(0) / 60_000) }
+internal fun machineBoardStaleMinutes(updatedAt: Long?, now: Long, clockOffsetMs: Long = 0L): Long? =
+    updatedAt?.let { ((now + clockOffsetMs - it).coerceAtLeast(0) / 60_000) }
 
 /** Receives only the selected building's machines. It does not fetch or retain account information. */
 @Composable
@@ -88,7 +90,7 @@ fun MachineBoard(
     var floor by rememberSaveable { mutableStateOf<String?>(null) }
     val floors = remember(machines) { machines.distinctBy { it.floorCode }.map { it.floorCode to it.floorName.ifBlank { it.floorCode.ifBlank { "其他位置" } } } }
     val summary = remember(machines) { machineBoardSummary(machines) }
-    val staleMinutes = machineBoardStaleMinutes(updatedAt, now)
+    val staleMinutes = machineBoardStaleMinutes(updatedAt, now, machines.firstOrNull()?.clockOffsetMs ?: 0L)
     LaunchedEffect(floors) { if (floor != null && floors.none { it.first == floor }) floor = null }
     val ordered = remember(machines, now) { sortMachinesByAvailability(machines, now) }
     val visible = remember(ordered, floor, filter, onlyFavorites, favorites) {
@@ -132,7 +134,7 @@ fun MachineBoard(
                 }
                 Text(updatedAt?.let { "更新于 " + DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it)) } ?: "更新时间待确认", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (staleMinutes != null && staleMinutes >= 3)
-                    Text("平台状态已有 $staleMinutes 分钟未更新，请以现场为准", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("平台状态已有 ${formatStaleDuration(staleMinutes)} 未更新，请以现场为准", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item(key = "board-controls", span = { GridItemSpan(maxLineSpan) }, contentType = "controls") {
@@ -143,7 +145,7 @@ fun MachineBoard(
                         Text("空闲优先 · 按预计结束排序", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconToggleButton(checked = !cards, onCheckedChange = { cards = false }, modifier = Modifier.size(48.dp).testTag("machine-layout-list")) {
-                        Icon(Icons.Outlined.ViewList, "列表视图", tint = if (!cards) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.AutoMirrored.Outlined.ViewList, "列表视图", tint = if (!cards) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconToggleButton(checked = cards, onCheckedChange = { cards = true }, modifier = Modifier.size(48.dp).testTag("machine-layout-cards")) {
                         Icon(Icons.Outlined.GridView, "卡片视图", tint = if (cards) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)

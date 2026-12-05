@@ -115,6 +115,21 @@ object PushRuntime {
         synchronizeToken(context.applicationContext)
     }
 
+    @Synchronized fun retryRegistrationIfPending(context: Context) {
+        if (registrationStatus == "REGISTERED") return
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("session", false) || !prefs.getBoolean("consent", false)) return
+        if (attempt == null) return
+        if (pendingToken != null) {
+            onSessionAvailable(app)
+            return
+        }
+        if (registrationStatus in setOf("REGISTRATION_PENDING", "SESSION_REGISTRATION_PENDING", "TOKEN_RECEIVED")) {
+            synchronizeToken(app)
+        }
+    }
+
     fun isSessionActive(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("session", false)
     fun notificationsAllowed(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).let {
         it.getBoolean("session", false) && it.getBoolean("consent", false)

@@ -27,16 +27,20 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         redraw(context, manager, appWidgetIds)
         LaundryWidgetRefresh.scheduleTicks(context)
-        val operation = LaundryWidgetRefresh.reconcile(context) ?: return
-        val pending = goAsync()
-        operation.result.addListener({ pending?.finish() }, Runnable::run)
+        val operations = collectWidgetUpdateOperations(
+            reconcile = { LaundryWidgetRefresh.reconcile(context) },
+            syncInitial = { LaundryWidgetRefresh.syncInitialIfNeeded(context) },
+        )
+        if (operations.isEmpty()) return
+        val pending = goAsync() ?: return
+        awaitWidgetOperations(operations.map { it.result }) { pending.finish() }
     }
 
     internal fun redraw(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         LaundryWidgetTheme.observe(context)
         val snapshot = LaundryWidgetStore.read(context)
         for (id in appWidgetIds) {
-            val options = if (widgetSize == WidgetSize.MINI) manager.getAppWidgetOptions(id) else Bundle.EMPTY
+            val options = manager.getAppWidgetOptions(id) ?: Bundle.EMPTY
             manager.updateAppWidget(id, renderForHost(context, id, snapshot, System.currentTimeMillis(), options))
         }
     }
@@ -54,7 +58,19 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
     }
 
     internal fun renderForHost(context: Context, id: Int, snapshot: LaundryWidgetSnapshot?, now: Long, options: Bundle): RemoteViews {
-        if (widgetSize != WidgetSize.MINI) return render(context, id, snapshot, widgetSize, now)
+        if (widgetSize != WidgetSize.MINI) {
+            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
+            val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 }
+                ?: options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 }
+            val dimensions = if (minWidth != null && maxHeight != null) {
+                when (widgetSize) {
+                    WidgetSize.COMPACT -> minWidth.coerceIn(110, 360) to maxHeight.coerceIn(110, 360)
+                    WidgetSize.WIDE -> minWidth.coerceIn(200, 520) to maxHeight.coerceIn(96, 280)
+                    WidgetSize.MINI -> null
+                }
+            } else null
+            return render(context, id, snapshot, widgetSize, now, cardDimensions = dimensions)
+        }
         fun mini(width: Int, height: Int) =
             render(context, id, snapshot, WidgetSize.MINI, now, MiniWidgetLayout.fit(width, height))
         if (Build.VERSION.SDK_INT >= 31) {
@@ -63,8 +79,13 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
                 ?.distinct().orEmpty()
             if (sizes.size == 1) return mini(sizes.first().width.roundToInt(), sizes.first().height.roundToInt())
             // Portrait, landscape and folded/unfolded sizes may all be supplied.
-            // Bound the number of themed bitmaps carried in a single update.
-            if (sizes.size in 2..4) return RemoteViews(sizes.associateWith { mini(it.width.roundToInt(), it.height.roundToInt()) })
+            // Bound the number of themed bitmaps carried in a single Binder transaction.
+            val paired = LaundryWidgetTheme.followsSystem(context)
+            val boundedSizes = if (paired && sizes.size > 2) {
+                listOfNotNull(sizes.minByOrNull { it.width }, sizes.maxByOrNull { it.width }).distinct()
+            } else sizes
+            if (boundedSizes.size in 2..4) return RemoteViews(boundedSizes.associateWith { mini(it.width.roundToInt(), it.height.roundToInt()) })
+            if (boundedSizes.size == 1) return mini(boundedSizes.first().width.roundToInt(), boundedSizes.first().height.roundToInt())
         }
         val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
         val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 }
@@ -84,6 +105,7 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
     internal fun render(
         context: Context, id: Int, snapshot: LaundryWidgetSnapshot?, size: WidgetSize, now: Long,
         mini: MiniWidgetLayout? = null,
+        cardDimensions: Pair<Int, Int>? = null,
     ): RemoteViews {
         val layout = when (size) {
             WidgetSize.MINI -> R.layout.laundry_widget_mini
@@ -162,7 +184,7 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
             else -> R.string.widget_expected_disclaimer
         }))
         if (mini != null) applyMiniLayout(context, views, mini)
-        applyTheme(context, views, size, progress, mini)
+        applyTheme(context, views, size, progress, mini, cardDimensions)
         return views
     }
 
@@ -214,12 +236,12 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
         views.setViewPadding(R.id.widget_task_section, 0, labelInset, 0, labelInset)
     }
 
-    private fun applyTheme(context: Context, views: RemoteViews, size: WidgetSize, progress: Int?, mini: MiniWidgetLayout?) {
+    private fun applyTheme(context: Context, views: RemoteViews, size: WidgetSize, progress: Int?, mini: MiniWidgetLayout?, cardDimensions: Pair<Int, Int>? = null) {
         val actions = ThemeActions(context, views)
         val dimensions = when (size) {
             WidgetSize.MINI -> (mini?.width ?: 180) to (mini?.cardHeight ?: 80)
-            WidgetSize.COMPACT -> 180 to 180
-            WidgetSize.WIDE -> 320 to 140
+            WidgetSize.COMPACT -> cardDimensions ?: (180 to 180)
+            WidgetSize.WIDE -> cardDimensions ?: (320 to 140)
         }
         // Bitmaps and text colors override host-qualified resources, including an explicitly forced app theme.
         views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
@@ -278,3 +300,24 @@ internal fun widgetTaskName(building: String?, machine: String): String {
 
 private fun widgetTime(context: Context, timestamp: Long): String =
     SimpleDateFormat("HH:mm", context.resources.configuration.locales[0]).format(Date(timestamp))
+
+internal fun <T : Any> collectWidgetUpdateOperations(
+    reconcile: () -> T?,
+    syncInitial: () -> T?,
+): List<T> = listOfNotNull(reconcile(), syncInitial())
+
+internal fun awaitWidgetOperations(
+    futures: List<com.google.common.util.concurrent.ListenableFuture<*>>,
+    onComplete: () -> Unit,
+) {
+    if (futures.isEmpty()) {
+        onComplete()
+        return
+    }
+    val remaining = java.util.concurrent.atomic.AtomicInteger(futures.size)
+    futures.forEach { future ->
+        future.addListener({
+            if (remaining.decrementAndGet() == 0) onComplete()
+        }, Runnable::run)
+    }
+}

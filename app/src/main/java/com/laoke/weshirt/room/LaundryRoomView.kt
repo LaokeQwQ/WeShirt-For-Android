@@ -73,7 +73,36 @@ class LaundryRoomView @JvmOverloads constructor(
         pendingMaterialCompilations, nativeDiagnostics(), cameraGoal != null, doorsMoving(),
     )
 
-    private val surfaceView = SurfaceView(context)
+    private inner class RoomSurfaceView(context: Context) : SurfaceView(context) {
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gestureLayoutVersion = layoutVersion
+                    multiTouchGesture = false
+                    singleTapDetected = false
+                    this@LaundryRoomView.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> multiTouchGesture = true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> this@LaundryRoomView.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            scaling.onTouchEvent(event)
+            gestures.onTouchEvent(event)
+            if (singleTapDetected) {
+                singleTapDetected = false
+                performClick()
+            }
+            requestFrame()
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
+    private val surfaceView = RoomSurfaceView(context)
     private val controller = AdaptiveFrameController()
     private val choreographer = Choreographer.getInstance()
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -133,7 +162,8 @@ class LaundryRoomView @JvmOverloads constructor(
     private var urgent = true
     private var resumed = true
     private var disposed = false
-    private var observersRegistered = false
+    private var powerReceiverRegistered = false
+    private var thermalListenerRegistered = false
     private var cleaningRenderer = false
     private var rendererFailurePending = false
     private var rendererFailure: String? = null
@@ -145,6 +175,7 @@ class LaundryRoomView @JvmOverloads constructor(
     private var yawVelocity = 0.0
     private var touching = false
     private var multiTouchGesture = false
+    private var singleTapDetected = false
     private var viewportWidth = 0
     private var viewportHeight = 0
     private var overviewFit: RoomOverview? = null
@@ -180,7 +211,8 @@ class LaundryRoomView @JvmOverloads constructor(
         override fun onScroll(first: MotionEvent?, current: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             if (!multiTouchGesture && !scaling.isInProgress && current.pointerCount == 1) {
                 yaw = (yaw + distanceX * .0035).coerceIn(-Math.PI, Math.PI)
-                pitch = (pitch + distanceY * .0030).coerceIn(.16, 1.04)
+                val minPitch = if (focusTarget != null) -.25 else .16
+                pitch = (pitch + distanceY * .0030).coerceIn(minPitch, 1.04)
                 requestFrame()
             }
             return true
@@ -193,6 +225,7 @@ class LaundryRoomView @JvmOverloads constructor(
         }
         override fun onSingleTapUp(event: MotionEvent): Boolean {
             if (!canRender() || gestureLayoutVersion != layoutVersion || multiTouchGesture) return false
+            singleTapDetected = true
             performClick()
             val ray = RoomLayout.screenRay(event.x, event.y, surfaceView.width, surfaceView.height, eye, target, fieldOfView)
             val machineSlot = positions.mapNotNull { slot -> slot.intersection(ray)?.let { slot to it } }.minByOrNull { it.second }
@@ -217,22 +250,6 @@ class LaundryRoomView @JvmOverloads constructor(
         contentDescription = if (roomScene == RoomScene.LIUYUAN) "柳园洗衣房场景，拖动旋转，双指缩放"
             else "三维洗衣房，拖动旋转，双指缩放，点按机器查看详情"
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        surfaceView.setOnTouchListener { _, event ->
-            touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    gestureLayoutVersion = layoutVersion
-                    multiTouchGesture = false
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_POINTER_DOWN -> multiTouchGesture = true
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            scaling.onTouchEvent(event)
-            gestures.onTouchEvent(event)
-            requestFrame()
-            true
-        }
         // A renderer failure is reported to the Compose host, which switches to the
         // machine list. Do not add an error overlay here: the room may fail before the
         // host has installed its callback, and an overlay would leave a misleading
@@ -900,18 +917,33 @@ class LaundryRoomView @JvmOverloads constructor(
     }
 
     private fun registerEnvironmentObservers() {
-        if (observersRegistered || !isAttachedToWindow) return
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") context.registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
-        if (Build.VERSION.SDK_INT >= 29) thermalListener?.let { powerManager.addThermalStatusListener(context.mainExecutor, it) }
-        observersRegistered = true
+        if (!isAttachedToWindow) return
+        if (!powerReceiverRegistered) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+                else @Suppress("DEPRECATION") context.registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+                powerReceiverRegistered = true
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !thermalListenerRegistered) {
+            thermalListener?.let { listener ->
+                runCatching {
+                    powerManager.addThermalStatusListener(context.mainExecutor, listener)
+                    thermalListenerRegistered = true
+                }
+            }
+        }
     }
 
     private fun unregisterEnvironmentObservers() {
-        if (!observersRegistered) return
-        context.unregisterReceiver(powerReceiver)
-        if (Build.VERSION.SDK_INT >= 29) thermalListener?.let(powerManager::removeThermalStatusListener)
-        observersRegistered = false
+        if (powerReceiverRegistered) {
+            powerReceiverRegistered = false
+            runCatching { context.unregisterReceiver(powerReceiver) }
+        }
+        if (Build.VERSION.SDK_INT >= 29 && thermalListenerRegistered) {
+            thermalListenerRegistered = false
+            thermalListener?.let { listener -> runCatching { powerManager.removeThermalStatusListener(listener) } }
+        }
     }
 
     private fun destroyMesh(mesh: NativeMesh) {

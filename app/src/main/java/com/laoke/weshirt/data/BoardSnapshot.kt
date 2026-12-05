@@ -4,7 +4,15 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.util.UUID
 
-data class BoardSnapshot(val machines: List<Machine>, val updatedAt: Long?, val warning: String? = null)
+data class BoardSnapshot(val machines: List<Machine>, val updatedAt: Long?, val warning: String? = null, val stale: Boolean = false)
+
+internal fun formatStaleDuration(minutes: Long): String {
+    val bounded = minutes.coerceAtLeast(1L)
+    if (bounded < 60L) return "${bounded} 分钟"
+    val hours = bounded / 60L
+    val rem = bounded % 60L
+    return if (rem == 0L) "${hours} 小时" else "${hours} 小时 ${rem} 分钟"
+}
 
 /** KV replicas may return an older successful snapshot. Never rewind the current room. */
 fun preferLatestBoard(incoming: BoardSnapshot, building: String, previousBuilding: String, machines: List<Machine>, updatedAt: Long?): BoardSnapshot =
@@ -39,10 +47,15 @@ fun parseBoardSnapshot(response: JSONObject, building: String): BoardSnapshot {
     if (machines.any { it.id.isBlank() } || machines.map { it.id }.distinct().size != machines.size) throw ApiException(502, "invalid_board", "client_${UUID.randomUUID()}", "机器数据异常，请重试")
     val warning = when {
         freshness?.optBoolean("syncFailed") == true -> "最近一次设备数据同步未成功，当前显示上次成功的数据。\n状态码 503 · 事件 ${freshness.str("eventId").ifBlank { "client_${UUID.randomUUID()}" }}"
-        freshness?.optBoolean("stale") == true -> "设备数据更新有延迟，请以机器现场为准。"
+        freshness?.optBoolean("stale") == true -> {
+            val ageMinutes = freshness.optLong("ageSeconds", -1L).takeIf { it > 0L }?.div(60L)
+                ?: updatedAt?.let { ((epoch(freshness.str("serverNow")) ?: System.currentTimeMillis()) - it) / 60_000L }
+            if (ageMinutes != null && ageMinutes >= 1L) "设备数据已 ${formatStaleDuration(ageMinutes)} 未更新，请以机器现场为准。"
+            else "设备数据更新有延迟，请以机器现场为准。"
+        }
         else -> null
     }
-    return BoardSnapshot(machines, updatedAt, warning)
+    return BoardSnapshot(machines, updatedAt, warning, stale = stale)
 }
 
 /** Optional service failures must not cancel a successful board refresh. Account changes still cancel it. */

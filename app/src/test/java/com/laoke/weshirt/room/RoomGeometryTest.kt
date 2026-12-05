@@ -337,4 +337,24 @@ class RoomGeometryTest {
         }
         assertEquals(7.0, area, 1e-6)
     }
+
+    @Test fun ellipsoidPolesProduceNonDegenerateOutwardUnitNormals() {
+        val builder = MeshBuilder()
+        builder.ellipsoid(1f, 2f, 3f, .2f, .3f, .4f, RoomGeometry.rgb(0xB9C5CA), turns = 8, bands = 4)
+        val mesh = builder.build()
+        val center = Vec3(1.0, 2.0, 3.0)
+        assertTrue(mesh.indices.isNotEmpty())
+        for (i in mesh.indices.indices step 3) {
+            fun v(idx: Int) = Vec3(mesh.positions[idx * 3].toDouble(), mesh.positions[idx * 3 + 1].toDouble(), mesh.positions[idx * 3 + 2].toDouble())
+            fun n(idx: Int) = Vec3(mesh.normals[idx * 3].toDouble(), mesh.normals[idx * 3 + 1].toDouble(), mesh.normals[idx * 3 + 2].toDouble())
+            val a = v(mesh.indices[i]); val b = v(mesh.indices[i + 1]); val c = v(mesh.indices[i + 2])
+            val cross = (b - a).cross(c - a)
+            val area2 = kotlin.math.sqrt(cross.dot(cross))
+            assertTrue("Ellipsoid must not emit degenerate pole triangles", area2 > 1e-7)
+            val normal = n(mesh.indices[i])
+            assertEquals(1.0, normal.dot(normal), 1e-4)
+            val centroid = (a + b + c) * (1.0 / 3.0)
+            assertTrue("Ellipsoid triangles must face outward", normal.dot(centroid - center) > 0.0)
+        }
+    }
 }

@@ -41,6 +41,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.laoke.weshirt.data.AppState
 import com.laoke.weshirt.data.Machine
 import com.laoke.weshirt.data.MachineBoardState
+import com.laoke.weshirt.data.formatStaleDuration
 import com.laoke.weshirt.data.machineBoardStatus
 import com.laoke.weshirt.data.sortMachinesByAvailability
 import kotlinx.coroutines.delay
@@ -73,15 +74,31 @@ import java.util.Locale
     }
     BackHandler(onBack = close)
     val clock = remember(now / 1000) { displayClock.format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())) }
+    val boardTick = now / 15_000
+    val boardNow = remember(boardTick) { now }
     val building = state.buildings.find { it.code == state.building }?.name ?: "当前住宿楼"
-    val floors = remember(state.machines) {
+    val floors = remember(state.machines, boardTick) {
         state.machines.groupBy { it.floorCode.ifBlank { it.floorName }.ifBlank { "unassigned" } }
             .entries.sortedWith(compareBy<Map.Entry<String, List<Machine>>> { displayFloorOrder(it.key) }.thenBy { it.key })
+            .map { (code, machines) -> code to sortMachinesByAvailability(machines, boardNow) }
     }
-    val idle = state.machines.count { machineBoardStatus(it, now).state == MachineBoardState.AVAILABLE }
-    val occupied = state.machines.count { machineBoardStatus(it, now).state in setOf(MachineBoardState.RUNNING, MachineBoardState.REVIEW, MachineBoardState.PICKUP) }
-    val faulty = state.machines.count { machineBoardStatus(it, now).state == MachineBoardState.FAULT }
-    val stale = state.updatedAt?.let { ((now - it).coerceAtLeast(0) / 60_000).toInt() }
+    val summary = remember(state.machines, boardTick) {
+        var idleCount = 0
+        var occupiedCount = 0
+        var faultyCount = 0
+        state.machines.forEach { machine ->
+            when (machineBoardStatus(machine, boardNow).state) {
+                MachineBoardState.AVAILABLE -> idleCount++
+                MachineBoardState.RUNNING, MachineBoardState.REVIEW, MachineBoardState.PICKUP -> occupiedCount++
+                MachineBoardState.FAULT -> faultyCount++
+                MachineBoardState.UNKNOWN -> Unit
+            }
+        }
+        Triple(idleCount, occupiedCount, faultyCount)
+    }
+    val (idle, occupied, faulty) = summary
+    val clockOffset = state.machines.firstOrNull()?.clockOffsetMs ?: 0L
+    val stale = state.updatedAt?.let { ((boardNow + clockOffset - it).coerceAtLeast(0) / 60_000) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
@@ -121,7 +138,7 @@ import java.util.Locale
                 }
                 if (stale != null && stale >= 3) item("display-stale", span = { GridItemSpan(maxLineSpan) }, contentType = "notice") {
                     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(16.dp)) {
-                        Text("数据已 $stale 分钟未更新，请以现场为准", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onTertiaryContainer, style = MaterialTheme.typography.titleMedium)
+                        Text("数据已 ${formatStaleDuration(stale)} 未更新，请以现场为准", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onTertiaryContainer, style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 if (state.machines.isEmpty()) item("display-empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
@@ -136,7 +153,7 @@ import java.util.Locale
                     item("floor:$code", span = { GridItemSpan(maxLineSpan) }, contentType = "floor") {
                         Text(floorName, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     }
-                    items(sortMachinesByAvailability(machines, now), key = { "display-machine:${it.id}" }, contentType = { "machine" }) { machine -> DisplayMachine(machine, now, wide) }
+                    items(machines, key = { "display-machine:${it.id}" }, contentType = { "machine" }) { machine -> DisplayMachine(machine, boardNow, wide) }
                 }
                 state.updatedAt?.let { at -> item("display-updated", span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
                     Text("最近更新 ${displayClock.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))} · 预计时间归零仍需设备确认", Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

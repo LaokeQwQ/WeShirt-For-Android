@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,14 +60,28 @@ private data class TaskConfirmation(val task: LaundryTask, val delete: Boolean)
     val socialView = state.authReady && permissions?.optJSONObject("social")?.optBoolean("view", true) != false
     val role = state.access.optJSONObject("identity")?.str("role", state.profile?.role ?: "user") ?: state.profile?.role.orEmpty()
     val inspectionView = permissions?.optJSONObject("inspections")?.optBoolean("view", role in setOf("super", "admin", "volunteer")) ?: (role in setOf("super", "admin", "volunteer"))
-    LaunchedEffect(owner, state.updatedAt, state.tasksUpdatedAt) {
+    val hasNearFinish = remember(state.tasks) {
+        val current = System.currentTimeMillis()
+        state.tasks.any { t -> !t.done && t.endAt != null && (t.endAt - (current + t.clockOffsetMs)) in -60_000L..240_000L }
+    }
+    LaunchedEffect(owner, state.updatedAt, state.tasksUpdatedAt, hasNearFinish) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { now = System.currentTimeMillis(); delay(30_000) }
+            while (true) {
+                val current = System.currentTimeMillis()
+                now = current
+                val step = if (hasNearFinish) 5_000L else 15_000L
+                delay((step - (current % step)).coerceAtLeast(1_000L))
+            }
         }
     }
-    val records = laundryRecords(if (savedSnapshot != null) state.savedLaundryTasks else state.tasks, now)
+    val records = remember(state.tasks, state.savedLaundryTasks, savedSnapshot, now / 15_000) {
+        laundryRecords(if (savedSnapshot != null) state.savedLaundryTasks else state.tasks, now)
+    }
     val active = records.current
     val done = records.history
+    val filteredHistory = remember(done, historyQuery) {
+        done.filter { historyQuery.isBlank() || it.name.contains(historyQuery, true) || it.note.contains(historyQuery, true) }
+    }
     LazyColumn(Modifier.fillMaxSize().testTag("laundry-page"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (savedSnapshot != null) item {
             val syncedAt = java.time.Instant.ofEpochMilli(savedSnapshot).atZone(java.time.ZoneId.systemDefault())
@@ -148,7 +163,7 @@ private data class TaskConfirmation(val task: LaundryTask, val delete: Boolean)
         }
         if (state.authReady && inspectionView) item {
             Card(onClick = { inspections = true }, modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.FactCheck, null)
+                Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
                 Column { Text("楼栋巡检", style = MaterialTheme.typography.titleMedium); Text("整轮检查，仅记录异常；全景照片选填", style = MaterialTheme.typography.bodySmall) }
             } }
         }
@@ -157,9 +172,8 @@ private data class TaskConfirmation(val task: LaundryTask, val delete: Boolean)
             item { LaundryShortcut("历史洗衣记录 · ${done.size}", if (history) "点击收起" else "查看已取衣和归档记录", Icons.Outlined.History) { history = !history } }
             if (history) {
                 item { OutlinedTextField(historyQuery, { historyQuery = it.take(100) }, label = { Text("按机器名称或备注搜索") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
-                val filtered = done.filter { historyQuery.isBlank() || it.name.contains(historyQuery, true) || it.note.contains(historyQuery, true) }
-                if (filtered.isEmpty()) item { Text(if (done.isEmpty()) "暂时没有归档的洗衣记录。" else "没有匹配的洗衣记录。") }
-                items(filtered, key = { "done.${it.id}" }) { task -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (filteredHistory.isEmpty()) item { Text(if (done.isEmpty()) "暂时没有归档的洗衣记录。" else "没有匹配的洗衣记录。") }
+                items(filteredHistory, key = { "done.${it.id}" }) { task -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(task.name, style = MaterialTheme.typography.titleMedium)
                     Text(if (task.done) "已取衣 · 已归档" else "已归档 · 未确认取衣", color = MaterialTheme.colorScheme.primary)
                     task.startAt?.let { Text(java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")), style = MaterialTheme.typography.bodySmall) }

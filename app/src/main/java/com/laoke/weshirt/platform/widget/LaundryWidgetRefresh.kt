@@ -157,6 +157,7 @@ internal object WidgetRefreshPolicy {
     private const val LEGACY_FRESH_MILLIS = 10 * 60_000L
     private const val VERIFIED_FRESH_MILLIS = 25 * 60_000L
     private const val TASK_GRACE_MILLIS = 60 * 60_000L
+    private const val MAX_ACTIVE_FOLLOW_MILLIS = 180 * 60_000L
 
     /** Give the 15-minute periodic refresh time to run under Android scheduling. */
     fun freshnessWindow(snapshot: LaundryWidgetSnapshot): Long =
@@ -165,7 +166,8 @@ internal object WidgetRefreshPolicy {
     fun followUntil(verifiedAt: Long?, estimatedEndOrStart: Long?): Long? {
         val verified = verifiedAt?.takeIf { it > 0 } ?: return null
         val activity = estimatedEndOrStart?.takeIf { it > 0 } ?: return null
-        return minOf(verified, activity) + TASK_GRACE_MILLIS
+        val target = if (activity > verified) minOf(activity, verified + MAX_ACTIVE_FOLLOW_MILLIS) else activity
+        return target + TASK_GRACE_MILLIS
     }
 
     fun activeTask(snapshot: LaundryWidgetSnapshot?, now: Long): String? {
@@ -186,6 +188,9 @@ internal object WidgetRefreshPolicy {
         // awaiting platform confirmation, never a synthetic idle/completed state.
         return minOf(60_000L, freshness - age.coerceAtLeast(0)).coerceAtLeast(1)
     }
+
+    fun needsInitialSync(installed: Boolean, snapshot: LaundryWidgetSnapshot?, hasScope: Boolean): Boolean =
+        installed && snapshot == null && hasScope
 }
 
 /** Ordinary work needs no notification or exact-alarm permission. OS/Doze may
@@ -234,6 +239,21 @@ object LaundryWidgetRefresh {
             }
         }, Runnable::run)
         return operation
+    }
+
+    /** One-shot initial sync when a signed-in user adds a widget before opening the app. */
+    @Synchronized internal fun syncInitialIfNeeded(context: Context): Operation? {
+        val app = context.applicationContext
+        val scope = LaundryWidgetStore.captureScope(app)
+        if (!WidgetRefreshPolicy.needsInitialSync(installedIds(app).isNotEmpty(), LaundryWidgetStore.read(app), scope != null)) return null
+        val activeScope = requireNotNull(scope)
+        val request = OneTimeWorkRequestBuilder<LaundryWidgetRefreshWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(Data.Builder().putString("scope", activeScope.key).putLong("generation", generation(app))
+                .putBoolean("initialSync", true).build())
+            .addTag(TAG)
+            .build()
+        return WorkManager.getInstance(app).enqueueUniqueWork("laundry_widget_initial_${activeScope.key}", ExistingWorkPolicy.KEEP, request)
     }
 
     /** Only a task registration event can wake an idle widget. Work rechecks its current account and task. */
@@ -301,12 +321,14 @@ class LaundryWidgetRefreshWorker(context: Context, parameters: WorkerParameters)
     override suspend fun doWork(): Result {
         if (isStopped) return Result.success()
         val registeredTask = inputData.getString("registeredTask")?.takeIf(widgetTaskIdPattern::matches)
+        val initialSync = inputData.getBoolean("initialSync", false)
         val now = System.currentTimeMillis()
         if (registeredTask != null && now - inputData.getLong("receivedAt", 0L) !in 0L until 10 * 60_000L) return Result.success()
         val scope = LaundryWidgetStore.captureScope(applicationContext)
         val existing = LaundryWidgetStore.read(applicationContext)
+        if (initialSync && existing != null) return Result.success()
         val tracking = WidgetRefreshPolicy.activeTask(existing, now)
-        if (scope == null || (tracking == null && registeredTask == null) || LaundryWidgetRefresh.installedIds(applicationContext).isEmpty()) {
+        if (scope == null || (tracking == null && registeredTask == null && !initialSync) || LaundryWidgetRefresh.installedIds(applicationContext).isEmpty()) {
             LaundryWidgetStore.refresh(applicationContext)
             LaundryWidgetRefresh.reconcile(applicationContext)
             return Result.success()
@@ -326,6 +348,7 @@ class LaundryWidgetRefreshWorker(context: Context, parameters: WorkerParameters)
         fun currentSession() = !isStopped && LaundryWidgetRefresh.generation(applicationContext) == generation &&
             LaundryWidgetStore.captureScope(applicationContext) == scope && LaundryWidgetRefresh.origin(applicationContext) == origin
         fun current() = currentSession() && (registeredTask != null ||
+            (initialSync && LaundryWidgetStore.read(applicationContext) == null) ||
             WidgetRefreshPolicy.activeTask(LaundryWidgetStore.read(applicationContext), System.currentTimeMillis()) == tracking)
         try {
             val state = withTimeout(45_000L) {
@@ -342,7 +365,7 @@ class LaundryWidgetRefreshWorker(context: Context, parameters: WorkerParameters)
                 ?: throw widgetProblem(502, "widget_snapshot_missing", "暂无可显示的洗衣房状态，请重试")
             synchronized(LaundryWidgetRefresh) {
                 if (current()) {
-                    val saved = if (registeredTask != null) LaundryWidgetStore.update(applicationContext, snapshot, scope)
+                    val saved = if (registeredTask != null || initialSync) LaundryWidgetStore.update(applicationContext, snapshot, scope)
                     else tracking?.let { LaundryWidgetStore.updateFromRefresh(applicationContext, snapshot, scope, it) } == true
                     if (saved) LaundryWidgetRefresh.scheduleTicks(applicationContext)
                 }

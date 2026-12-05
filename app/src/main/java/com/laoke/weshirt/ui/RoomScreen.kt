@@ -35,7 +35,7 @@ import com.laoke.weshirt.data.*
 import com.laoke.weshirt.room.*
 import kotlinx.coroutines.delay
 
-@Composable fun RoomScreen(state: AppState, onMachine: (Machine) -> Unit, onQuality: (String) -> Unit, allow3D: Boolean = true, onViewChanged: () -> Unit = {}) {
+@Composable fun RoomScreen(state: AppState, onMachine: (Machine) -> Unit, onQuality: (String) -> Unit, allow3D: Boolean = true, onViewChanged: () -> Unit = {}, occluded: Boolean = false) {
     val scene = RoomScene.forBuilding(state.building) ?: RoomScene.GUIYUAN
     val preview = scene == RoomScene.LIUYUAN
     var threeD by rememberSaveable(state.endpoint, state.building, allow3D) { mutableStateOf(allow3D) }
@@ -50,16 +50,25 @@ import kotlinx.coroutines.delay
     val currentMachines by rememberUpdatedState(state.machines)
     val currentOnMachine by rememberUpdatedState(onMachine)
     val currentOnQuality by rememberUpdatedState(onQuality)
-    val now by produceState(System.currentTimeMillis(), owner) {
+    val hasNearFinish = remember(state.machines) {
+        val current = System.currentTimeMillis()
+        state.machines.any { m -> m.state == "occupied" && m.finishAt != null && (m.finishAt - (current + m.clockOffsetMs)) in -60_000L..240_000L }
+    }
+    val now by produceState(System.currentTimeMillis(), owner, hasNearFinish) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { value = System.currentTimeMillis(); delay(30_000) }
+            while (true) {
+                val current = System.currentTimeMillis()
+                value = current
+                val step = if (hasNearFinish) 5_000L else 15_000L
+                delay((step - (current % step)).coerceAtLeast(1_000L))
+            }
         }
     }
     val machines = remember(state.machines, onlyFavorites, state.favorites, now) {
         state.machines.filter { !onlyFavorites || it.id in state.favorites }
             .sortedWith(compareBy<Machine> { it.availability(now) }.thenBy { it.slot.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.slot }.thenBy { it.id })
     }
-    val projection = remember(preview, state.machines, state.queues, now / 30_000) {
+    val projection = remember(preview, state.machines, state.queues, now / 15_000) {
         if (preview) WebRoomProjection(emptyList(), false) else {
             val counts = state.queues.groupingBy { it.str("machineId") }.eachCount()
             projectWebRoom(state.machines, now).let { room -> room.copy(machines = room.machines.map { it.copy(queueCount = counts[it.id] ?: 0) }) }
@@ -72,11 +81,22 @@ import kotlinx.coroutines.delay
         facility = null
         onViewChanged()
     }
-    DisposableEffect(owner, renderer) {
+    val pausedByOverlay = occluded || facility != null
+    DisposableEffect(owner, renderer, pausedByOverlay) {
         val room = renderer
-        val observer = LifecycleEventObserver { _, event -> when(event) { Lifecycle.Event.ON_RESUME -> room?.lifecycleResume(); Lifecycle.Event.ON_PAUSE -> room?.lifecyclePause(); Lifecycle.Event.ON_DESTROY -> room?.lifecyclePause(); else -> Unit } }
+        fun syncLifecycle() {
+            if (!pausedByOverlay && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) room?.lifecycleResume()
+            else room?.lifecyclePause()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> syncLifecycle()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_DESTROY -> room?.lifecyclePause()
+                else -> Unit
+            }
+        }
         owner.lifecycle.addObserver(observer)
-        if(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) room?.lifecycleResume() else room?.lifecyclePause()
+        syncLifecycle()
         onDispose { owner.lifecycle.removeObserver(observer); room?.lifecyclePause() }
     }
     LaunchedEffect(notice) { if(notice != null) { delay(3000); notice = null } }
@@ -116,7 +136,7 @@ import kotlinx.coroutines.delay
                 Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .94f), shape = RoundedCornerShape(12.dp)) {
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val legend = if (preview) listOf("机位尚未绑定" to MaterialTheme.colorScheme.onSurface)
-                            else listOf("空闲" to Color(0xFF16803D), "使用中" to Color(0xFFB46909), "故障" to Color(0xFFDC2626))
+                            else listOf("空闲" to Color(0xFF16803D), "使用中" to Color(0xFFB46909), "疑似未取" to Color(0xFFEA580C), "故障" to Color(0xFFDC2626))
                         legend.forEach { (label, color) ->
                             Text(label, color = color, style = MaterialTheme.typography.labelSmall)
                         }
@@ -291,9 +311,14 @@ internal fun RoomMachineShortcuts(machines: List<RoomMachine>, selectedId: Strin
     var registrationError by remember { mutableStateOf<String?>(null) }
     var moreActions by remember(machine.id) { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
-    val now by produceState(System.currentTimeMillis(), owner) {
+    val now by produceState(System.currentTimeMillis(), owner, machine.state) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { value = System.currentTimeMillis(); delay(30_000) }
+            while (true) {
+                val current = System.currentTimeMillis()
+                value = current
+                val step = if (machine.state == "occupied") 5_000L else 15_000L
+                delay((step - (current % step)).coerceAtLeast(1_000L))
+            }
         }
     }
     val currentClose by rememberUpdatedState(close)

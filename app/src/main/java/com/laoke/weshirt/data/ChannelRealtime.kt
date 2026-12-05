@@ -31,7 +31,7 @@ class ChannelRealtime(private val api: ApiClient) {
                 status(false)
                 val config = api.call("/api/messages/realtime?channel=${api.encoded(channel)}")
                 if (!config.optBoolean("enabled")) { delay(120_000); continue }
-                val endsAt = config.optLong("expiresAt")
+                val ttl = api.channelTicketTtlMillis(config)
                 socket = api.channelSocket(config, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         if (response.header("Sec-WebSocket-Protocol") != "weshirt.channel.v1") { webSocket.cancel(); enqueue("closed", webSocket); return }
@@ -48,7 +48,7 @@ class ChannelRealtime(private val api: ApiClient) {
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { enqueue("closed", webSocket) }
                 })
                 heartbeat = launch { while (isActive) { delay(25_000); socket?.send("{\"type\":\"ping\"}") } }
-                withTimeout((endsAt - System.currentTimeMillis()).coerceIn(1, 120_000)) {
+                withTimeout(ttl.coerceIn(1, 120_000)) {
                     while (isActive) {
                         when (events.receive()) {
                             "closed" -> break

@@ -147,6 +147,33 @@ class ChannelRealtimeTest {
         assertEquals(0, relay.requestCount)
     }
 
+    @Test fun expiresInAndServerNowTolerateLargeLocalClockSkewWhileRejectingInvalidRanges() {
+        val skewedFuture = System.currentTimeMillis() + 6 * 3_600_000L
+        val withExpiresIn = JSONObject(configuration().toString())
+            .put("expiresAt", skewedFuture)
+            .put("expiresIn", 90_000L)
+        assertEquals(90_000L, api.channelTicketTtlMillis(withExpiresIn))
+
+        val serverNow = skewedFuture - 75_000L
+        val withServerNowIso = JSONObject(configuration().toString())
+            .put("expiresAt", skewedFuture)
+            .put("serverNow", java.time.Instant.ofEpochMilli(serverNow).toString())
+        assertEquals(75_000L, api.channelTicketTtlMillis(withServerNowIso))
+
+        val withServerNowEpoch = JSONObject(configuration().toString())
+            .put("expiresAt", skewedFuture)
+            .put("serverNow", serverNow)
+        assertEquals(75_000L, api.channelTicketTtlMillis(withServerNowEpoch))
+
+        for (bad in listOf(0L, -1000L, 120_001L)) {
+            val invalid = JSONObject(configuration().toString()).put("expiresIn", bad)
+            try {
+                clientSockets += api.channelSocket(invalid, object : WebSocketListener() {})
+                fail("Invalid expiresIn=$bad should be rejected")
+            } catch (_: IllegalArgumentException) { }
+        }
+    }
+
     @Test fun replacingTheSessionSuppressesOldSocketMessagesAndCancelsTheOldConnection() {
         assertInvalidationClosesOldSocket {
             api.saveSession(JSONObject().put("accessToken", "replacement_access").put("refreshToken", "replacement_refresh"))

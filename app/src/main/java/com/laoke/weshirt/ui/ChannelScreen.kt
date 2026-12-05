@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -261,7 +262,7 @@ import java.util.UUID
                             input = ""; reply = null; mentions = emptySet(); all = false; attached = null
                         }
                     }
-                }, enabled = !state.busy && (input.isNotBlank() || attached != null)) { Icon(Icons.Outlined.Send, "发送", tint = MaterialTheme.colorScheme.primary) }
+                }, enabled = !state.busy && (input.isNotBlank() || attached != null)) { Icon(Icons.AutoMirrored.Outlined.Send, "发送", tint = MaterialTheme.colorScheme.primary) }
             }
         }
                 if (actions.expanded) AttachmentComposerPanel(actions)
@@ -300,7 +301,7 @@ internal fun prepareMedia(context: android.content.Context, uri: Uri): Pair<Byte
     try { return decodeMedia(context, uri) }
     catch(problem: Exception) {
         if(problem is CancellationException || problem is ApiException) throw problem
-        val allowed = setOf("无法读取图片", "图片过大，请裁剪后重试", "请使用 JPG/PNG 图片或 MP4/MOV 视频", "无法读取视频时长", "视频最长30秒", "无法读取视频", "视频最大8MB，请压缩后重试")
+        val allowed = setOf("无法读取图片", "图片过大，请裁剪后重试", "请使用 JPG/PNG 图片或 MP4/MOV 视频", "无法读取视频时长", "视频最长30秒", "无法读取视频", "视频最大4MB，请压缩后重试")
         val message = problem.message?.takeIf { it in allowed } ?: "无法读取这个附件，请重新选择"
         throw ApiException(422, "invalid_media", "client_" + UUID.randomUUID().toString().replace("-", ""), message)
     }
@@ -329,14 +330,14 @@ private fun decodeMedia(context: android.content.Context, uri: Uri): Pair<ByteAr
     val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
-        while (output.size() <= 8 * 1024 * 1024) {
-            val count = input.read(buffer, 0, minOf(buffer.size, 8 * 1024 * 1024 + 1 - output.size()))
+        while (output.size() <= ApiClient.MAX_UPLOAD_BYTES) {
+            val count = input.read(buffer, 0, minOf(buffer.size, ApiClient.MAX_UPLOAD_BYTES + 1 - output.size()))
             if(count < 0) break
             output.write(buffer, 0, count)
         }
         output.toByteArray()
     } ?: error("无法读取视频")
-    require(bytes.size <= 8 * 1024 * 1024) { "视频最大8MB，请压缩后重试" }; return bytes to mime
+    require(bytes.size <= ApiClient.MAX_UPLOAD_BYTES) { "视频最大4MB，请压缩后重试" }; return bytes to mime
 }
 @Composable private fun MediaDialog(message: Message, scope: ChatScope, vm: AppViewModel, close: () -> Unit) {
     var file by remember { mutableStateOf<File?>(null) }
