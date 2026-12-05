@@ -225,4 +225,31 @@ class LaundryWidgetRefreshTest {
         initialSyncOp.complete()
         assertEquals(1, finishedCount)
     }
+
+    @Test fun miniHostSizeSelectionPreservesTallMiddleSizeAndCapsOverFourEntries() {
+        val three = listOf(132f to 50f, 154f to 104f, 260f to 52f)
+        assertEquals(three, selectMiniHostSizes(three))
+        val tallLayout = MiniWidgetLayout.fit(154, 104)
+        assertTrue(tallLayout.verticalInset >= 10)
+        assertTrue(tallLayout.width > tallLayout.cardHeight * 1.65)
+
+        val four = three + (200f to 88f)
+        assertEquals(four, selectMiniHostSizes(four))
+
+        val six = listOf(
+            132f to 50f,
+            154f to 104f,
+            180f to 76f,
+            210f to 80f,
+            260f to 52f,
+            320f to 90f,
+            10f to 10f, // out of bounds, ignored
+        )
+        val capped = selectMiniHostSizes(six)
+        assertEquals(4, capped.size)
+        assertTrue("Narrow cell must be preserved", (132f to 50f) in capped)
+        assertTrue("Tall cell must be preserved", (154f to 104f) in capped)
+        assertTrue("Flattest cell must be preserved", (260f to 52f) in capped)
+        assertTrue("Widest cell must be preserved", (320f to 90f) in capped)
+    }
 }

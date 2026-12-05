@@ -74,18 +74,17 @@ open class LaundryWidgetProvider : AppWidgetProvider() {
         fun mini(width: Int, height: Int) =
             render(context, id, snapshot, WidgetSize.MINI, now, MiniWidgetLayout.fit(width, height))
         if (Build.VERSION.SDK_INT >= 31) {
-            val sizes = BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
-                ?.filter { it.width in 64f..640f && it.height in 32f..320f }
-                ?.distinct().orEmpty()
-            if (sizes.size == 1) return mini(sizes.first().width.roundToInt(), sizes.first().height.roundToInt())
+            val rawSizes = BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+                .orEmpty()
+            val selected = selectMiniHostSizes(rawSizes.map { it.width to it.height })
+            if (selected.size == 1) return mini(selected.first().first.roundToInt(), selected.first().second.roundToInt())
             // Portrait, landscape and folded/unfolded sizes may all be supplied.
-            // Bound the number of themed bitmaps carried in a single Binder transaction.
-            val paired = LaundryWidgetTheme.followsSystem(context)
-            val boundedSizes = if (paired && sizes.size > 2) {
-                listOfNotNull(sizes.minByOrNull { it.width }, sizes.maxByOrNull { it.width }).distinct()
-            } else sizes
-            if (boundedSizes.size in 2..4) return RemoteViews(boundedSizes.associateWith { mini(it.width.roundToInt(), it.height.roundToInt()) })
-            if (boundedSizes.size == 1) return mini(boundedSizes.first().width.roundToInt(), boundedSizes.first().height.roundToInt())
+            // Preserve all 2..4 host sizes (including tall/narrow/flat cells) while capping extreme >4 lists.
+            if (selected.size in 2..4) return RemoteViews(
+                selected.associate { (width, height) ->
+                    SizeF(width, height) to mini(width.roundToInt(), height.roundToInt())
+                },
+            )
         }
         val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
         val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 }
@@ -300,6 +299,21 @@ internal fun widgetTaskName(building: String?, machine: String): String {
 
 private fun widgetTime(context: Context, timestamp: Long): String =
     SimpleDateFormat("HH:mm", context.resources.configuration.locales[0]).format(Date(timestamp))
+
+internal fun selectMiniHostSizes(sizes: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+    val valid = sizes.filter { (width, height) -> width in 64f..640f && height in 32f..320f }.distinct()
+    if (valid.size <= 4) return valid
+    val picked = linkedSetOf<Pair<Float, Float>>()
+    valid.minByOrNull { it.first }?.let(picked::add)
+    valid.minByOrNull { it.first / it.second }?.let(picked::add)
+    valid.maxByOrNull { it.first / it.second }?.let(picked::add)
+    valid.maxByOrNull { it.first }?.let(picked::add)
+    for (candidate in valid) {
+        if (picked.size >= 4) break
+        picked.add(candidate)
+    }
+    return picked.toList()
+}
 
 internal fun <T : Any> collectWidgetUpdateOperations(
     reconcile: () -> T?,
