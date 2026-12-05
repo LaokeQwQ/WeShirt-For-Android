@@ -1,9 +1,11 @@
 package com.laoke.weshirt.ui.admin
 
 import android.os.SystemClock
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -14,8 +16,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.data.AppState
+import com.laoke.weshirt.ui.onWarningContainerColor
+import com.laoke.weshirt.ui.warningContainerColor
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -51,7 +57,7 @@ import org.json.JSONObject
             AdminFacts(haier, listOf("poolSize" to "上游账号数", "poolCurrent" to "当前账号序号"))
             haier.arrayRows("poolCooling").forEach { AdminFacts(it, listOf("account" to "冷却账号", "secondsLeft" to "剩余秒数")) }
         }
-        AdminAction("立即同步", operate && !c.loading && !c.saving, "将立即拉取机器状态，并可能触发正常的洗衣提醒和通知。确认执行？") { c.act("/api/cron/sync", refresh = path) }
+        AdminAction("立即同步", operate && !c.loading && !c.saving, "将立即拉取机器状态，并可能触发正常的洗衣提醒和通知。确认执行？", tone = AdminActionTone.Primary) { c.act("/api/cron/sync", refresh = path) }
     }
     data.optJSONObject("counts")?.let { counts -> AdminCard("内容与用户") { AdminFacts(counts, listOf("users" to "用户", "messages" to "留言", "notices" to "提醒")) } }
     data.optJSONObject("dingtalk")?.let { ding -> AdminCard("钉钉配置状态") {
@@ -92,48 +98,88 @@ import org.json.JSONObject
     val enabled = operate && !c.loading && !c.saving
     val options = accounts.map { it.text("index") to "#${it.text("index")} ${it.text("label")}" }
     val selectedIndex = selected.toIntOrNull()?.takeIf { index -> accounts.any { it.optInt("index") == index } }
+    val scheme = MaterialTheme.colorScheme
+    val warnContainer = warningContainerColor()
+    val onWarnContainer = onWarningContainerColor()
     AdminCard("账号池") {
         AdminFacts(c.document, listOf("size" to "账号数", "current" to "当前账号序号", "probedAt" to "最近检测时间"))
-        if (accounts.isEmpty()) Text("尚未读取到账号")
+        if (accounts.isEmpty()) Text("尚未读取到账号", color = scheme.onSurfaceVariant)
         accounts.forEach { account ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("#${account.text("index")} ${account.text("label")}", style = MaterialTheme.typography.titleSmall)
-                val alive = if (account.isNull("alive") || !account.has("alive")) "未检测" else if (account.optBoolean("alive")) "可用" else "不可用"
-                Text("存活：$alive · ${if (account.optBoolean("expired")) "授权已过期" else if (account.isNull("daysLeft")) "有效期未知" else "剩余 ${account.optInt("daysLeft")} 天"}")
-                AdminFacts(account, listOf("coolingSec" to "冷却秒数", "probeStatus" to "检测状态码", "probedAt" to "最近检测"))
-                Text("来源：${if (account.text("source") == "kv") "后台保存" else "云端配置"} · ${if (account.optBoolean("hasToken")) "已有授权" else "缺少授权"}", style = MaterialTheme.typography.bodySmall)
+            val expired = account.optBoolean("expired")
+            val cooling = account.optInt("coolingSec") > 0
+            val knownAlive = !account.isNull("alive") && account.has("alive")
+            val isAlive = knownAlive && account.optBoolean("alive")
+            val alive = if (!knownAlive) "未检测" else if (isAlive) "可用" else "不可用"
+            val badgeBg = when {
+                expired || (knownAlive && !isAlive) -> scheme.errorContainer
+                cooling -> warnContainer
+                isAlive -> scheme.primaryContainer
+                else -> scheme.surfaceContainerHigh
+            }
+            val badgeFg = when {
+                expired || (knownAlive && !isAlive) -> scheme.onErrorContainer
+                cooling -> onWarnContainer
+                isAlive -> scheme.onPrimaryContainer
+                else -> scheme.onSurfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.surfaceContainer,
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("#${account.text("index")} ${account.text("label")}", style = MaterialTheme.typography.titleSmall)
+                        Surface(shape = RoundedCornerShape(8.dp), color = badgeBg) {
+                            Text(
+                                if (expired) "已过期" else if (cooling) "冷却中" else alive,
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg,
+                            )
+                        }
+                    }
+                    Text("存活：$alive · ${if (expired) "授权已过期" else if (account.isNull("daysLeft")) "有效期未知" else "剩余 ${account.optInt("daysLeft")} 天"}", style = MaterialTheme.typography.bodySmall)
+                    AdminFacts(account, listOf("coolingSec" to "冷却秒数", "probeStatus" to "检测状态码", "probedAt" to "最近检测"))
+                    Text("来源：${if (account.text("source") == "kv") "后台保存" else "云端配置"} · ${if (account.optBoolean("hasToken")) "已有授权" else "缺少授权"}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
             }
         }
         AdminAction("刷新账号", !c.loading && !c.saving) { c.load("/api/admin/accounts") }
-        AdminAction("检测账号存活", enabled) { c.act("/api/admin/accounts/probe", refresh = "/api/admin/accounts") }
+        AdminAction("检测账号存活", enabled, tone = AdminActionTone.Primary) { c.act("/api/admin/accounts/probe", refresh = "/api/admin/accounts") }
     }
     if (!operate) return
     AdminCard("更新授权") {
         AdminChoice("目标账号", selected, options, { selected = it; token = ""; label = "" }, enabled && accounts.isNotEmpty())
         AdminField("备注（最多 16 字）", label, { label = it.take(16) }, enabled)
         AdminField("新授权 token", token, { token = it }, enabled, secret = true, multiline = true)
-        Text("授权只提交到服务端，保存后清空；已有授权不会在此回显。", style = MaterialTheme.typography.bodySmall)
-        AdminAction("保存新授权", enabled && selectedIndex != null && token.isNotBlank(), "将替换所选账号的授权，下次同步即使用新授权。确认保存？") {
+        Text("授权只提交到服务端，保存后清空；已有授权不会在此回显。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        AdminAction("保存新授权", enabled && selectedIndex != null && token.isNotBlank(), "将替换所选账号的授权，下次同步即使用新授权。确认保存？", tone = AdminActionTone.Primary) {
             selectedIndex?.let { index -> c.act("/api/admin/accounts", "PUT", JSONObject().put("index", index).put("token", token.trim()).put("label", label.trim()), refresh = "/api/admin/accounts", finished = { token = ""; label = "" }) }
         }
         AdminAction("清空输入", !c.saving && (token.isNotBlank() || label.isNotBlank())) { token = ""; label = "" }
     }
     AdminCard("短信登录上游账号") {
-        Text("使用本人账号接收验证码。服务端需已配置上游短信登录接口。", style = MaterialTheme.typography.bodySmall)
+        Text("使用本人账号接收验证码。服务端需已配置上游短信登录接口。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         AdminChoice("写入账号", selected, options, { selected = it; code = "" }, enabled && accounts.isNotEmpty())
         AdminField("手机号", phone, { phone = it.filter(Char::isDigit).take(11) }, enabled, numeric = true)
         AdminAction(if (seconds > 0) "${seconds} 秒后可重发" else "发送验证码", enabled && seconds == 0 && Regex("1\\d{10}").matches(phone), "将向填写的手机号发送一条上游登录短信。确认发送？") {
             c.act("/api/admin/accounts/send-code", body = JSONObject().put("phone", phone), refresh = null, success = { result -> deadline = SystemClock.elapsedRealtime() + result.optInt("waitSec", 60).coerceIn(1, 3600) * 1000L })
         }
         AdminField("短信验证码", code, { code = it.filter(Char::isDigit).take(8) }, enabled, secret = true, numeric = true)
-        AdminAction("登录并写入账号", enabled && selectedIndex != null && Regex("1\\d{10}").matches(phone) && code.isNotBlank(), "将使用此验证码登录，并把授权写入所选账号。确认继续？") {
+        AdminAction("登录并写入账号", enabled && selectedIndex != null && Regex("1\\d{10}").matches(phone) && code.isNotBlank(), "将使用此验证码登录，并把授权写入所选账号。确认继续？", tone = AdminActionTone.Primary) {
             selectedIndex?.let { index -> c.act("/api/admin/accounts/login", body = JSONObject().put("phone", phone).put("code", code).put("index", index), refresh = "/api/admin/accounts", finished = { code = ""; phone = "" }) }
         }
     }
     AdminCard("批量导入授权") {
-        Text("一行一个 token，可写为“标签, Bearer token”。最多 20 个；导入后以这批账号为准。", style = MaterialTheme.typography.bodySmall)
+        Text("一行一个 token，可写为“标签, Bearer token”。最多 20 个；导入后以这批账号为准。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         AdminField("待导入授权", imported, { imported = it; importResult = "" }, enabled, secret = true, multiline = true)
-        AdminAction("替换账号池", enabled && imported.isNotBlank(), "将用本次导入替换账号池，并清除旧的按序号覆盖和轮换状态。确认导入？") {
+        AdminAction("替换账号池", enabled && imported.isNotBlank(), "将用本次导入替换账号池，并清除旧的按序号覆盖和轮换状态。确认导入？", tone = AdminActionTone.Destructive) {
             c.act("/api/admin/accounts/import", body = JSONObject().put("text", imported.trim()), refresh = "/api/admin/accounts", finished = { imported = "" }, success = { result -> importResult = "已导入 ${result.optInt("imported")} 个账号，跳过 ${result.optJSONArray("skipped")?.length() ?: 0} 个" })
         }
         if (importResult.isNotBlank()) Text(importResult)
@@ -165,8 +211,8 @@ import org.json.JSONObject
         val callbacks = data.optJSONObject("callbacks")
         listOf("dm" to "私聊", "group" to "群聊").forEach { (key, name) -> callbacks?.optJSONObject(key)?.let { Text(name, style = MaterialTheme.typography.labelLarge); AdminFacts(it, listOf("count" to "回调次数", "lastAt" to "最近回调")) } }
         data.optJSONObject("lastCallback")?.let { AdminFacts(it, listOf("at" to "最后回调", "status" to "状态码", "statusCode" to "状态码")) }
-        AdminAction("清空回调统计", systemOperate && !busy, "将清除回调计数和最近回调记录，保留群会话绑定。确认清空？") { c.act("/api/admin/reset-callback-stats", refresh = "/api/admin/notify-check") }
-        AdminAction("清空统计与群会话", systemOperate && !busy, "将同时移除记录的群会话，依赖该会话的群通知需重新绑定。确认执行？") { c.act("/api/admin/reset-callback-stats?group=1", refresh = "/api/admin/notify-check") }
+        AdminAction("清空回调统计", systemOperate && !busy, "将清除回调计数和最近回调记录，保留群会话绑定。确认清空？", tone = AdminActionTone.Destructive) { c.act("/api/admin/reset-callback-stats", refresh = "/api/admin/notify-check") }
+        AdminAction("清空统计与群会话", systemOperate && !busy, "将同时移除记录的群会话，依赖该会话的群通知需重新绑定。确认执行？", tone = AdminActionTone.Destructive) { c.act("/api/admin/reset-callback-stats?group=1", refresh = "/api/admin/notify-check") }
     }
     AdminCard("发送测试通知") {
         Text("会发送真实的取衣提醒样例，不会创建洗衣任务。", style = MaterialTheme.typography.bodySmall)
@@ -188,17 +234,40 @@ import org.json.JSONObject
         Text("检查云端到上游的连接；结果仅显示端点类别、状态码和耗时。", style = MaterialTheme.typography.bodySmall)
         Text("数据模式：${when(data.text("mode")) { "real" -> "公开数据"; "mock" -> "测试数据"; else -> "等待诊断" }}")
         AdminField("指定账号序号（留空使用默认账号）", account, { account = it.filter(Char::isDigit).take(3) }, !busy, numeric = true)
-        AdminAction("运行连接诊断", !busy) {
+        val scheme = MaterialTheme.colorScheme
+        AdminAction("运行连接诊断", !busy, tone = AdminActionTone.Primary) {
             val value = account.toIntOrNull()
             if (account.isNotBlank() && (value == null || value < 1)) c.localError("账号序号应为正整数")
             else c.load("/api/admin/diag-haier" + if (value == null) "" else "?account=$value")
         }
         data.arrayRows("steps").forEach { step ->
+            val ok = step.optBoolean("ok")
             val name = when (step.text("label")) { "floorCodeList" -> "楼层目录"; "positionDevice" -> "设备目录"; "deviceDetailPage" -> "设备状态"; else -> "上游请求" }
-            Text(name, style = MaterialTheme.typography.labelLarge)
-            Text(if (step.optBoolean("ok")) "连接成功" else "连接未完成", color = if (step.optBoolean("ok")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            AdminFacts(step, listOf("status" to "HTTP 状态码", "ms" to "耗时（毫秒）"))
-            if (step.text("error").isNotBlank()) Text("请求发生连接或超时错误", style = MaterialTheme.typography.bodySmall)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = scheme.surfaceContainer,
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(name, style = MaterialTheme.typography.labelLarge)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (ok) scheme.primaryContainer else scheme.errorContainer,
+                        ) {
+                            Text(
+                                if (ok) "连接成功" else "连接未完成",
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (ok) scheme.onPrimaryContainer else scheme.onErrorContainer,
+                            )
+                        }
+                    }
+                    AdminFacts(step, listOf("status" to "HTTP 状态码", "ms" to "耗时（毫秒）"))
+                    if (step.text("error").isNotBlank()) Text("请求发生连接或超时错误", style = MaterialTheme.typography.bodySmall, color = scheme.error)
+                }
+            }
         }
         data.optJSONObject("pool")?.let { pool -> AdminFacts(pool, listOf("size" to "账号数", "current" to "当前账号")); pool.arrayRows("cooling").forEach { AdminFacts(it, listOf("account" to "冷却账号", "secondsLeft" to "冷却剩余秒数")) } }
         if (data.arrayRows("steps").isEmpty() && !c.loading) Text("暂无出网步骤；请检查数据模式与云端上游配置。", style = MaterialTheme.typography.bodySmall)

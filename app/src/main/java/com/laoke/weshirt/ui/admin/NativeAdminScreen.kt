@@ -1,16 +1,21 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.laoke.weshirt.ui.admin
 
-import androidx.activity.compose.LocalActivity
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -21,6 +26,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.AppState
+import com.laoke.weshirt.ui.UiMotion
+import com.laoke.weshirt.ui.rememberUiHaptics
 import org.json.JSONObject
 
 private data class AdminSection(val key: String, val title: String, val permission: String, val group: String, val description: String, val icon: ImageVector)
@@ -43,6 +50,8 @@ private val adminSections = listOf(
     val owner = state.profile?.id.orEmpty()
     val binding = "$owner|${state.endpoint}"
     val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
     var section by remember(binding) { mutableStateOf("") }
     var userQuery by remember(binding) { mutableStateOf("") }
     val permissions = state.access.optJSONObject("permissions") ?: JSONObject()
@@ -66,87 +75,221 @@ private val adminSections = listOf(
         onDispose { if (!alreadySecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
     DisposableEffect(controller) { onDispose { controller.close() } }
-    fun goBack() { if (!controller.submitting) { if (section.isBlank()) close() else section = "" } }
+    fun goBack() { if (!controller.submitting) { haptics.tick(); if (section.isBlank()) close() else section = "" } }
     Dialog(onDismissRequest = ::goBack, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn)) {
-      Surface(Modifier.fillMaxSize()) {
-       Scaffold(topBar = {
-           TopAppBar(title = { Text(when(section) { "permissions" -> "成员功能权限与范围"; "accessCodes" -> "临时管理员口令"; else -> visible.find { it.key == section }?.title ?: "管理员后台" }, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-               navigationIcon = { IconButton(onClick = ::goBack, enabled = !controller.submitting) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-               actions = { IconButton(onClick = close, enabled = !controller.submitting) { Icon(Icons.Outlined.Close, "关闭后台") } })
-       }) { padding -> Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-        if (!state.authReady || !state.access.optBoolean("adminVisible") || owner.isBlank()) { Text("当前账号没有后台权限", Modifier.padding(24.dp)); return@Column }
-        controller.error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
-        controller.info?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary) }
-        if (controller.loading || controller.saving) Text(if (controller.submitting) "正在提交…" else "正在读取…", Modifier.padding(16.dp))
-        val resource = visible.find { it.key == section }?.permission
-        val canOperate = resource?.let { permissions.optJSONObject(it)?.optBoolean("operate") } == true
-        key(controller) {
-        if (resource != null && section == "users") {
-            AdminUsersPanel(controller, state, canOperate, initialUserQuery = userQuery)
-        } else if (resource != null && section == "machines") {
-            AdminMachinesPanel(controller, state, canOperate) { id ->
-                if (permissions.optJSONObject("adminUsers")?.optBoolean("view") == true) { userQuery = id; section = "users" }
-                else controller.localError("当前账号没有用户管理查看权限")
-            }
-        } else AdminPanelList {
-            if (section.isBlank()) {
-                visible.groupBy { it.group }.forEach { (group, entries) ->
-                    item { Text(group, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    item { Card(Modifier.fillMaxWidth()) {
-                        Column { entries.forEachIndexed { index, entry ->
-                            AdminNavigationItem(entry.title, entry.description, entry.icon, permissions.optJSONObject(entry.permission)?.optBoolean("operate") != true) { section = entry.key }
-                            if (index < entries.lastIndex) HorizontalDivider(Modifier.padding(start = 56.dp))
-                        } }
-                    } }
-                }
-                if (state.access.optJSONObject("identity")?.text("role") == "super") item {
-                    Card(Modifier.fillMaxWidth()) { AdminNavigationItem("成员功能权限与范围", "逐项设置查看、操作和楼栋范围", Icons.Outlined.AdminPanelSettings) { section = "permissions" } }
-                }
-                if (state.access.optJSONObject("identity")?.text("role") == "super") item {
-                    Card(Modifier.fillMaxWidth()) { AdminNavigationItem("临时管理员口令", "创建、限定权限与即时销毁", Icons.Outlined.Key) { section = "accessCodes" } }
-                }
-            } else item {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (!canOperate && resource != null) Text("当前为只读权限，可查看授权范围内的信息。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    when (if (resource != null || section in listOf("permissions", "accessCodes") && state.access.optJSONObject("identity")?.text("role") == "super") section else "unavailable") {
-                        "site" -> AdminSitePanel(controller, state, canOperate)
-                        "permissions" -> AdminPermissionsPanel(controller, state)
-                        "accessCodes" -> AdminAccessCodesPanel(controller, state)
-                        "machineTime" -> AdminMachineTimePanel(controller, canOperate)
-                        "operations" -> AdminOperationsPanel(controller, state, canOperate)
-                        "announcements" -> AdminAnnouncementsPanel(controller, state, canOperate)
-                        "assistant" -> AdminAssistantPanel(controller, canOperate)
-                        "system" -> AdminSystemPanel(controller, canOperate)
-                        "telemetry" -> AdminTelemetryPanel(controller, state)
-                        "messages" -> AdminModerationPanel(controller, state, canOperate)
-                        "audits" -> AdminAuditPanel(controller, permissions.optJSONObject("adminSystem")?.optBoolean("operate") == true)
-                        "dashboard" -> AdminDashboardPanel(controller, state, permissions.optJSONObject("adminSystem")?.optBoolean("operate") == true)
-                        else -> Text("此功能的权限已改变，请返回重新选择。")
+        Surface(Modifier.fillMaxSize(), color = scheme.background) {
+            Scaffold(topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            when (section) {
+                                "permissions" -> "成员功能权限与范围"
+                                "accessCodes" -> "临时管理员口令"
+                                else -> visible.find { it.key == section }?.title ?: "管理员后台"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = ::goBack, enabled = !controller.submitting) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { haptics.tick(); close() }, enabled = !controller.submitting) {
+                            Icon(Icons.Outlined.Close, "关闭后台")
+                        }
+                    },
+                )
+            }) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+                    if (!state.authReady || !state.access.optBoolean("adminVisible") || owner.isBlank()) {
+                        Text("当前账号没有后台权限", Modifier.padding(24.dp))
+                        return@Column
+                    }
+                    AnimatedVisibility(visible = controller.error != null, enter = UiMotion.bannerEnter(), exit = UiMotion.bannerExit()) {
+                        controller.error?.let { message ->
+                            Surface(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = scheme.errorContainer,
+                            ) {
+                                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                                    Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = scheme.onErrorContainer)
+                                    Text(message, style = MaterialTheme.typography.bodySmall, color = scheme.onErrorContainer)
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = controller.info != null, enter = UiMotion.bannerEnter(), exit = UiMotion.bannerExit()) {
+                        controller.info?.let { message ->
+                            Surface(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = scheme.primaryContainer,
+                            ) {
+                                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.CheckCircleOutline, null, Modifier.size(18.dp), tint = scheme.onPrimaryContainer)
+                                    Text(message, style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = controller.loading || controller.saving, enter = UiMotion.bannerEnter(), exit = UiMotion.bannerExit()) {
+                        Surface(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = scheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                if (controller.submitting) "正在提交…" else "正在读取…",
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = section to controller,
+                        contentKey = { it.first },
+                        transitionSpec = {
+                            when {
+                                targetState.first.isNotBlank() && initialState.first.isBlank() -> UiMotion.stepTransition(forward = true)
+                                targetState.first.isBlank() && initialState.first.isNotBlank() -> UiMotion.stepTransition(forward = false)
+                                else -> UiMotion.pageTransition()
+                            }
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        label = "admin-section-transition",
+                    ) { (activeSection, activeController) ->
+                        val resource = visible.find { it.key == activeSection }?.permission
+                        val canOperate = resource?.let { permissions.optJSONObject(it)?.optBoolean("operate") } == true
+                        key(activeController) {
+                            if (resource != null && activeSection == "users") {
+                                AdminUsersPanel(activeController, state, canOperate, initialUserQuery = userQuery)
+                            } else if (resource != null && activeSection == "machines") {
+                                AdminMachinesPanel(activeController, state, canOperate) { id ->
+                                    if (permissions.optJSONObject("adminUsers")?.optBoolean("view") == true) {
+                                        haptics.tick(); userQuery = id; section = "users"
+                                    } else activeController.localError("当前账号没有用户管理查看权限")
+                                }
+                            } else AdminPanelList {
+                                if (activeSection.isBlank()) {
+                                    visible.groupBy { it.group }.forEach { (group, entries) ->
+                                        item(key = "group:$group") {
+                                            Text(group, style = MaterialTheme.typography.titleSmall, color = scheme.onSurfaceVariant)
+                                        }
+                                        item(key = "card:$group") {
+                                            Card(
+                                                Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(18.dp),
+                                                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                                                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                                            ) {
+                                                Column {
+                                                    entries.forEachIndexed { index, entry ->
+                                                        AdminNavigationItem(
+                                                            entry.title,
+                                                            entry.description,
+                                                            entry.icon,
+                                                            permissions.optJSONObject(entry.permission)?.optBoolean("operate") != true,
+                                                        ) { haptics.tick(); section = entry.key }
+                                                        if (index < entries.lastIndex) HorizontalDivider(Modifier.padding(start = 56.dp), color = scheme.outlineVariant.copy(alpha = 0.45f))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (state.access.optJSONObject("identity")?.text("role") == "super") {
+                                        item(key = "group:super") {
+                                            Text("安全与权限", style = MaterialTheme.typography.titleSmall, color = scheme.onSurfaceVariant)
+                                        }
+                                        item(key = "card:super") {
+                                            Card(
+                                                Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(18.dp),
+                                                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                                                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                                            ) {
+                                                Column {
+                                                    AdminNavigationItem("成员功能权限与范围", "逐项设置查看、操作和楼栋范围", Icons.Outlined.AdminPanelSettings) {
+                                                        haptics.tick(); section = "permissions"
+                                                    }
+                                                    HorizontalDivider(Modifier.padding(start = 56.dp), color = scheme.outlineVariant.copy(alpha = 0.45f))
+                                                    AdminNavigationItem("临时管理员口令", "创建、限定权限与即时销毁", Icons.Outlined.Key) {
+                                                        haptics.tick(); section = "accessCodes"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else item(key = "panel:$activeSection") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        if (!canOperate && resource != null) Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = scheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("当前为只读权限，可查看授权范围内的信息。", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                        }
+                                        when (if (resource != null || activeSection in listOf("permissions", "accessCodes") && state.access.optJSONObject("identity")?.text("role") == "super") activeSection else "unavailable") {
+                                            "site" -> AdminSitePanel(activeController, state, canOperate)
+                                            "permissions" -> AdminPermissionsPanel(activeController, state)
+                                            "accessCodes" -> AdminAccessCodesPanel(activeController, state)
+                                            "machineTime" -> AdminMachineTimePanel(activeController, canOperate)
+                                            "operations" -> AdminOperationsPanel(activeController, state, canOperate)
+                                            "announcements" -> AdminAnnouncementsPanel(activeController, state, canOperate)
+                                            "assistant" -> AdminAssistantPanel(activeController, canOperate)
+                                            "system" -> AdminSystemPanel(activeController, canOperate)
+                                            "telemetry" -> AdminTelemetryPanel(activeController, state)
+                                            "messages" -> AdminModerationPanel(activeController, state, canOperate)
+                                            "audits" -> AdminAuditPanel(activeController, permissions.optJSONObject("adminSystem")?.optBoolean("operate") == true)
+                                            "dashboard" -> AdminDashboardPanel(activeController, state, permissions.optJSONObject("adminSystem")?.optBoolean("operate") == true)
+                                            else -> Text("此功能的权限已改变，请返回重新选择。")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        }
-       } }
-      }
     }
 }
 
 @Composable internal fun AdminPanelList(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
 }
 
 internal fun LazyListScope.adminReadOnlyNotice(operate: Boolean) {
-    if (!operate) item {
-        Text("当前为只读权限，可查看授权范围内的信息。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!operate) item(key = "admin-readonly-notice") {
+        val scheme = MaterialTheme.colorScheme
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = scheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("当前为只读权限，可查看授权范围内的信息。", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
     }
 }
 
 @Composable private fun AdminNavigationItem(title: String, description: String, icon: ImageVector, readOnly: Boolean = false, open: () -> Unit) {
-    Surface(onClick = open, modifier = Modifier.fillMaxWidth().testTag("admin-open:$title"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        ListItem(headlineContent = { Text(title) }, supportingContent = { Text(description + if (readOnly) " · 只读" else "") },
-            leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) }, trailingContent = { Icon(Icons.Outlined.ChevronRight, null) },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
+    val scheme = MaterialTheme.colorScheme
+    Surface(onClick = open, modifier = Modifier.fillMaxWidth().testTag("admin-open:$title"), color = scheme.surfaceContainerLow) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = { Text(description + if (readOnly) " · 只读" else "") },
+            leadingContent = { Icon(icon, null, tint = scheme.primary) },
+            trailingContent = { Icon(Icons.Outlined.ChevronRight, null, tint = scheme.onSurfaceVariant) },
+            colors = ListItemDefaults.colors(containerColor = scheme.surfaceContainerLow),
+        )
     }
 }

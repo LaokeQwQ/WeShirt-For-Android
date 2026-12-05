@@ -1,5 +1,7 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.laoke.weshirt.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
@@ -21,6 +24,7 @@ private data class DiscussionScope(val endpoint: String, val userId: String?, va
 
 @Composable
 internal fun MachineCommentsDialog(machine: Machine, state: AppState, vm: AppViewModel, close: () -> Unit) {
+    val haptics = rememberUiHaptics()
     val scope = DiscussionScope(state.endpoint, state.profile?.id, state.building, machine.id)
     val currentScope by rememberUpdatedState(scope)
     val repository = remember(vm.api) { MachineDiscussion(vm.api) }
@@ -76,26 +80,32 @@ internal fun MachineCommentsDialog(machine: Machine, state: AppState, vm: AppVie
                                 if (comment.text.isNotBlank()) Text(comment.text, style = MaterialTheme.typography.bodyMedium)
                                 if (comment.mediaId.isNotBlank()) Text(if (comment.mediaKind == "video") "视频留言 · 在完整机器留言板查看" else "图片留言 · 在完整机器留言板查看", style = MaterialTheme.typography.bodySmall)
                                 Row {
-                                    TextButton(onClick = { reply = comment }, enabled = !sending && !muted && !accessDenied) { Text("回复") }
-                                    TextButton(onClick = { vm.report(comment) }, enabled = !state.busy) { Text("举报") }
+                                    TextButton(onClick = { haptics.tick(); reply = comment }, enabled = !sending && !muted && !accessDenied) { Text("回复") }
+                                    TextButton(onClick = { haptics.tick(); vm.report(comment) }, enabled = !state.busy) { Text("举报") }
                                 }
                             }
                         }
                     }
-                    if (hasMore) item { TextButton(onClick = { page++ }, enabled = !loading && page < 100) { Text("查看更多留言") } }
+                    if (hasMore) item { TextButton(onClick = { haptics.tick(); page++ }, enabled = !loading && page < 100) { Text("查看更多留言") } }
                 }
                 if (loading) Text("正在加载留言…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 if (muted) Text("你当前被禁言，暂时不能留言或回复。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                if (reply != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("回复 ${reply!!.nick}：${reply!!.text.take(30)}", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                    TextButton(onClick = { reply = null }, enabled = !sending) { Text("取消回复") }
+                var lastReplyPreview by remember { mutableStateOf("") }
+                reply?.let { lastReplyPreview = "回复 ${it.nick}：${it.text.take(30)}" }
+                AnimatedVisibility(visible = reply != null, enter = UiMotion.bannerEnter(), exit = UiMotion.bannerExit()) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(lastReplyPreview, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { haptics.tick(); reply = null }, enabled = !sending) { Text("取消回复") }
+                        }
+                    }
                 }
                 OutlinedTextField(input, { input = it.take(200) }, label = { Text("给这台机器留言") }, enabled = !sending && !muted && !accessDenied,
                     supportingText = { Text("${input.length}/200 · 请勿填写手机号等个人信息") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { page = 1; refreshKey++ }, enabled = !loading && !sending) { Text("刷新留言") }
-                    TextButton(onClick = { vm.channel(scope.building, machine.id); vm.tab(2); close() }, enabled = !sending) { Text("打开完整机器留言") }
+                FlowRow(horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { haptics.tick(); page = 1; refreshKey++ }, enabled = !loading && !sending) { Text("刷新留言") }
+                    TextButton(onClick = { haptics.tick(); vm.channel(scope.building, machine.id); vm.tab(2); close() }, enabled = !sending) { Text("打开完整机器留言") }
                 }
             }
         },
@@ -103,6 +113,7 @@ internal fun MachineCommentsDialog(machine: Machine, state: AppState, vm: AppVie
         confirmButton = {
             TextButton(enabled = input.trim().isNotEmpty() && !sending && !loading && !muted && !accessDenied && scope.userId != null, onClick = {
                 if (!active() || sending) return@TextButton
+                haptics.confirm()
                 val text = input.trim(); val replyId = reply?.id
                 sending = true; error = null
                 coroutine.launch {

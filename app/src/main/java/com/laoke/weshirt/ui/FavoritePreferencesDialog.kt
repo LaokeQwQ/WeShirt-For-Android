@@ -25,6 +25,7 @@ private data class ReminderWindow(val start: String = "19:00", val end: String =
 
 @Composable
 fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Unit) {
+    val haptics = rememberUiHaptics()
     val account = state.endpoint + "|" + state.profile?.id
     key(account) {
         var loaded by remember { mutableStateOf(false) }
@@ -55,12 +56,12 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
             catch (problem: Exception) { error = clientFailure(problem, "偏好读取失败，请重新打开") }
         }
         AlertDialog(onDismissRequest = { if (!state.busy) close() }, title = { Text("常用机器与洗衣提醒") }, text = {
-            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("在常洗时间段发现收藏机器空闲时，每半小时提醒一次，最多三次；登记洗衣后停止。", style = MaterialTheme.typography.bodySmall)
-                if (!loaded && error == null) Text("正在读取偏好…")
+            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).smoothContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("在常洗时间段发现收藏机器空闲时，每半小时提醒一次，最多三次；登记洗衣后停止。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!loaded && error == null) Text("正在读取偏好…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (loaded) {
                     Text("常用机器", style = MaterialTheme.typography.titleSmall)
-                    if (favorites.isEmpty()) Text("先在洗衣房收藏常用机器")
+                    if (favorites.isEmpty()) Text("先在洗衣房收藏常用机器", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val names = machines.associate { it.str("id") to it.str("displayName", it.str("name")) }
                     favorites.forEach { id ->
                         val name = names[id]?.takeIf(String::isNotBlank) ?: "机器 $id"
@@ -71,6 +72,7 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
                                 Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                                 TextButton(enabled = !state.busy, onClick = {
+                                    haptics.tick()
                                     favorites = favorites - id
                                     if (favorites.isEmpty()) enabled = false
                                     saved = false
@@ -79,14 +81,16 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("空闲提醒", Modifier.weight(1f))
-                    Switch(enabled, { enabled = it; saved = false }, enabled = loaded && !state.busy)
-                }
+                ToggleableSwitchRow(
+                    checked = enabled,
+                    onCheckedChange = { enabled = it; saved = false },
+                    label = "空闲提醒",
+                    enabled = loaded && !state.busy,
+                )
                 windows.forEachIndexed { index, window -> OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("时段 ${index + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = { windows = windows.filterIndexed { i, _ -> i != index }; saved = false }, enabled = !state.busy) { Text("删除") }
+                        TextButton(onClick = { haptics.tick(); windows = windows.filterIndexed { i, _ -> i != index }; saved = false }, enabled = !state.busy) { Text("删除") }
                     }
                     BoxWithConstraints {
                         val minWidth = 112.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -97,24 +101,27 @@ fun FavoritePreferencesDialog(state: AppState, vm: AppViewModel, close: () -> Un
                             ReminderTimeFields(window, index, Modifier.fillMaxWidth(), !state.busy) { next -> editWindow(index) { next } }
                         }
                     }
-                    Text("按开始时间所在日选择星期，可跨午夜。", style = MaterialTheme.typography.bodySmall)
+                    Text("按开始时间所在日选择星期，可跨午夜。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         (1..7).forEach { day ->
                             FilterChip(day in window.days, {
+                                haptics.tick()
                                 editWindow(index) { it.copy(days = if (day in it.days) it.days - day else it.days + day) }
                             }, label = { Text("周${dayLabels[day - 1]}") }, enabled = !state.busy)
                         }
                     }
                 } } }
-                if (windows.size < 3) TextButton(onClick = { windows = windows + ReminderWindow(); saved = false }, enabled = loaded && !state.busy) { Text("添加时间段") }
+                if (windows.size < 3) TextButton(onClick = { haptics.tick(); windows = windows + ReminderWindow(); saved = false }, enabled = loaded && !state.busy) { Text("添加时间段") }
                 if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
                 if (saved) Text("已保存", color = MaterialTheme.colorScheme.primary)
             }
         }, dismissButton = { TextButton(onClick = close, enabled = !state.busy) { Text("关闭") } }, confirmButton = { TextButton(enabled = loaded && !state.busy, onClick = {
             val time = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
             if (windows.any { !time.matches(it.start) || !time.matches(it.end) || it.start == it.end || it.days.isEmpty() } || (enabled && (favorites.isEmpty() || windows.isEmpty()))) {
+                haptics.reject()
                 error = clientFailure(IllegalArgumentException(), "请先收藏机器，并为每个时段选择星期和不同的有效起止时间")
             } else {
+                haptics.confirm()
                 val body = JSONObject().put("enabled", enabled).put("favorites", JSONArray(favorites.toList())).put("timeWindows", JSONArray(windows.map { JSONObject().put("start", it.start).put("end", it.end).put("days", JSONArray(it.days.sorted())) }))
                 error = null
                 vm.mutate(null) {

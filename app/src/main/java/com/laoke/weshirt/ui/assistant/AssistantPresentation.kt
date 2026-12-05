@@ -3,6 +3,7 @@ package com.laoke.weshirt.ui.assistant
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,8 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,8 +26,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.ui.NativeMarkdown
+import com.laoke.weshirt.ui.UiMotion
 
 @Composable
 internal fun AssistantTitle() {
@@ -66,17 +69,30 @@ internal fun AssistantWelcome(nick: String?, modifier: Modifier = Modifier) {
     var visible by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        AnimatedVisibility(visible, enter = fadeIn(tween(220))) {
+        AnimatedVisibility(
+            visible,
+            enter = fadeIn(tween(UiMotion.StandardMs, easing = UiMotion.StandardEasing)) +
+                slideInVertically(tween(UiMotion.StandardMs, easing = UiMotion.StandardEasing)) { it / 10 },
+        ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 24.dp).testTag("assistant-intro"),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp).testTag("assistant-intro"),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(nick?.trim()?.takeIf(String::isNotEmpty)?.let { "$it，你好！" } ?: "你好！",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
-                Text(question, style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(
+                    nick?.trim()?.takeIf(String::isNotEmpty)?.let { "$it，你好！" } ?: "你好！",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    question,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -88,19 +104,20 @@ internal fun AssistantMessage(mine: Boolean, content: String, modifier: Modifier
                               footer: @Composable ColumnScope.() -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     if (mine) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+        BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
             Surface(
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 7.dp),
-                color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer,
-                modifier = Modifier.fillMaxWidth(.86f),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                color = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                modifier = Modifier.widthIn(max = maxWidth * 0.86f),
             ) {
                 Text(content, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge)
             }
         }
     } else {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier.fillMaxWidth().padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistantRobot(Modifier.size(25.dp))
+                AssistantRobot(Modifier.size(26.dp))
                 Text("洗衣助手", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
             NativeMarkdown(content, assistantReply = true, streaming = streaming)
