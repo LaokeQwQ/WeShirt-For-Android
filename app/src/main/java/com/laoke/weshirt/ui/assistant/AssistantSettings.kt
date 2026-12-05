@@ -3,7 +3,11 @@ package com.laoke.weshirt.ui.assistant
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +22,9 @@ import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.AppState
 import com.laoke.weshirt.data.AssistantPanel
 import com.laoke.weshirt.data.str
+import com.laoke.weshirt.ui.AnimatedSectionVisibility
+import com.laoke.weshirt.ui.ToggleableSwitchRow
+import com.laoke.weshirt.ui.rememberUiHaptics
 import com.laoke.weshirt.ui.user.FeatureError
 import com.laoke.weshirt.ui.user.copyFeatureText
 import com.laoke.weshirt.ui.user.rememberUserFeatureSession
@@ -31,6 +38,8 @@ private val mcpTokenFormat = Regex("""ws_mcp\.[A-Za-z0-9_-]{1,80}\.[A-Za-z0-9_-]
 @Composable
 internal fun AssistantMemorySettings(state: AppState, vm: AppViewModel) {
     val session = rememberUserFeatureSession(state, vm)
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
     val panel = state.assistant.takeIf {
         it.scope?.userId == state.profile?.id && it.scope?.origin == state.endpoint
     }?.panels?.get("memory")
@@ -50,48 +59,76 @@ internal fun AssistantMemorySettings(state: AppState, vm: AppViewModel) {
     }
     LaunchedEffect(session) { vm.preloadAssistant(names = setOf("memory")) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("开启后，助手可参考你的备注和近 14 天的洗衣时段。", style = MaterialTheme.typography.bodySmall)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("开启后，助手可参考你的备注和近 14 天的洗衣时段。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         AssistantPanelFeedback("memory", panel ?: AssistantPanel(loading = true), "个人记忆", ::load)
         FeatureError(session)
         if (memory != null) {
             val enabled = memory.optBoolean("enabled")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("使用个人记忆", Modifier.weight(1f))
-                Switch(checked = enabled, onCheckedChange = { save(JSONObject().put("enabled", it)) }, enabled = !session.busy)
-            }
-            if (enabled) {
+            ToggleableSwitchRow(
+                checked = enabled,
+                onCheckedChange = { save(JSONObject().put("enabled", it)) },
+                label = "使用个人记忆",
+                enabled = !session.busy,
+            )
+            AnimatedSectionVisibility(enabled) {
                 val habits = memory.optJSONObject("habits")
                 val hours = habits?.optJSONArray("commonHours")
                 val schedule = (0 until (hours?.length() ?: 0)).mapNotNull { index ->
                     hours?.optInt(index, -1)?.takeIf { it in 0..23 }?.let { String.format(Locale.ROOT, "%02d:00", it) }
                 }.joinToString("、")
-                Text(if (schedule.isNotEmpty()) "常用时段（北京时间） $schedule，来自近 14 天的 ${habits?.optInt("count")} 次登记。"
-                    else "积累登记记录后会显示常用洗衣时段。", style = MaterialTheme.typography.bodySmall)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (schedule.isNotEmpty()) "常用时段（北京时间） $schedule，来自近 14 天的 ${habits?.optInt("count")} 次登记。"
+                        else "积累登记记录后会显示常用洗衣时段。",
+                        Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
             OutlinedTextField(note, { noteDraft = it.take(500) }, label = { Text("希望助手记住（选填）") },
                 supportingText = { Text("${note.length}/500") }, minLines = 2, maxLines = 5,
                 modifier = Modifier.fillMaxWidth().testTag("assistant-memory-note"), enabled = !session.busy)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { confirmClear = true }, enabled = !session.busy, modifier = Modifier.weight(1f, fill = false)) {
-                    Text("清空并关闭记忆", color = MaterialTheme.colorScheme.error)
-                }
-                Button(onClick = { save(JSONObject().put("note", note)) }, enabled = !session.busy && note.trim() != serverNote) {
-                    Text("保存备注")
-                }
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { haptics.confirm(); save(JSONObject().put("note", note)) },
+                    enabled = !session.busy && note.trim() != serverNote,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("保存备注") }
+                TextButton(
+                    onClick = { haptics.reject(); confirmClear = true },
+                    enabled = !session.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                ) { Text("清空并关闭记忆") }
             }
         }
     }
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("清空个人记忆？") },
         text = { Text("将删除备注并关闭记忆。再次开启后，只会根据新的登记生成常用时段。") },
         confirmButton = {
-            TextButton(onClick = {
-                confirmClear = false
-                session.run {
-                    vm.acceptAssistantPanel("memory", request(MEMORY_PATH, "DELETE"))
-                    noteDraft = null
-                }
-            }, enabled = !session.busy) { Text("清空记忆") }
+            TextButton(
+                onClick = {
+                    haptics.confirm()
+                    confirmClear = false
+                    session.run {
+                        vm.acceptAssistantPanel("memory", request(MEMORY_PATH, "DELETE"))
+                        noteDraft = null
+                    }
+                },
+                enabled = !session.busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+            ) { Text("清空记忆") }
         },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } })
 }
@@ -109,6 +146,8 @@ private fun parseMcpStatus(value: JSONObject): McpTokenStatus {
 internal fun AssistantMcpSettings(state: AppState, vm: AppViewModel) {
     val session = rememberUserFeatureSession(state, vm)
     val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
     val endpoint = state.endpoint.trimEnd('/') + "/api/mcp"
     var status by remember(session) { mutableStateOf<McpTokenStatus?>(null) }
     var newToken by remember(session) { mutableStateOf<String?>(null) }
@@ -131,39 +170,82 @@ internal fun AssistantMcpSettings(state: AppState, vm: AppViewModel) {
     fun closeToken() { newToken = null; copied = false }
     LaunchedEffect(session) { load() }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("assistant-mcp-settings")) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("assistant-mcp-settings")) {
         Text("在 MCP 客户端选择 Streamable HTTP，填入下方地址和专用 Bearer Token。",
-            style = MaterialTheme.typography.bodySmall)
-        Text(endpoint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-        TextButton(onClick = { copyFeatureText(context, endpoint); vm.message("已复制 MCP 地址") }) { Text("复制地址") }
-        if (session.busy && status == null) Text("正在读取令牌状态…", style = MaterialTheme.typography.bodySmall)
+            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = scheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(endpoint, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                IconButton(
+                    onClick = { haptics.confirm(); copyFeatureText(context, endpoint); vm.message("已复制 MCP 地址") },
+                    modifier = Modifier.size(48.dp),
+                ) { Icon(Icons.Outlined.ContentCopy, "复制地址", Modifier.size(18.dp)) }
+            }
+        }
+        if (session.busy && status == null) Text("正在读取令牌状态…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         FeatureError(session)
-        if (session.error != null) TextButton(onClick = ::load, enabled = !session.busy) { Text("重新读取令牌状态") }
+        if (session.error != null) TextButton(onClick = { haptics.tick(); load() }, enabled = !session.busy) { Text("重新读取令牌状态") }
         status?.let { credential ->
-            Text(if (credential.issued) "已生成令牌 · 本月还可重置 ${credential.resetsRemaining} 次" else "尚未生成令牌",
-                style = MaterialTheme.typography.bodySmall)
-            FilledTonalButton(onClick = { if (credential.issued) confirmReset = true else issue() },
+            Text(
+                if (credential.issued) "已生成令牌 · 本月还可重置 ${credential.resetsRemaining} 次" else "尚未生成令牌",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            FilledTonalButton(
+                onClick = {
+                    if (credential.issued) { haptics.reject(); confirmReset = true }
+                    else { haptics.confirm(); issue() }
+                },
                 enabled = !session.busy && newToken == null && session.error == null &&
-                    (!credential.issued || credential.resetsRemaining > 0)) {
+                    (!credential.issued || credential.resetsRemaining > 0),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
                 Text(if (session.busy) "处理中…" else if (credential.issued) "重置令牌" else "生成令牌")
             }
         }
     }
     if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false }, title = { Text("重置 MCP 令牌？") },
         text = { Text("旧令牌会立即失效。请将新令牌填入 MCP 客户端。") },
-        confirmButton = { TextButton(onClick = { confirmReset = false; issue() }, enabled = !session.busy) { Text("重置令牌") } },
+        confirmButton = {
+            TextButton(
+                onClick = { haptics.confirm(); confirmReset = false; issue() },
+                enabled = !session.busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+            ) { Text("重置令牌") }
+        },
         dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("取消") } })
     newToken?.let { token ->
         AlertDialog(onDismissRequest = ::closeToken, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("令牌仅显示这一次") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("请保存到可信位置。关闭后若遗失令牌，需要重新生成。")
-                    Text(token, Modifier.testTag("assistant-mcp-new-token"), fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall)
-                    if (copied) Text("已复制，请妥善保存", style = MaterialTheme.typography.bodySmall)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = scheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            token,
+                            Modifier.padding(12.dp).testTag("assistant-mcp-new-token"),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (copied) Text("已复制，请妥善保存", style = MaterialTheme.typography.bodySmall, color = scheme.primary)
                 }
             },
             confirmButton = { TextButton(onClick = {
+                haptics.confirm()
                 val clip = ClipData.newPlainText("WeShirt MCP 令牌", token)
                 clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                 context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->

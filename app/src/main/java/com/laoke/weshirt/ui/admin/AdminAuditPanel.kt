@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.Dispatchers
@@ -40,11 +41,13 @@ import org.json.JSONObject
         AdminChoice("类型",type,listOf("" to "全部类型") + types.keys().asSequence().map { it to types.text(it) }.toList(),{type=it},!c.saving)
         AdminChoice("级别",level,listOf("" to "全部级别","info" to "普通","warn" to "警告","error" to "错误"),{level=it},!c.saving)
         AdminChoice("时间",days,listOf("1" to "1 天","3" to "3 天","7" to "7 天","30" to "30 天"),{days=it},!c.saving)
-        AdminField("关键词 / 事件 ID",query,{query=it.take(100)},!c.saving)
-        AdminAction("应用关键词",!c.saving) { c.load(path) }
+        AdminField("关键词 / 事件 ID", query, { query = it.take(100) }, !c.saving, imeAction = ImeAction.Search, onImeAction = { if (!c.saving) c.load(path) })
+        AdminAction("应用关键词", !c.saving, tone = AdminActionTone.Primary) { c.load(path) }
         AdminAction("导出 CSV（类型 / 级别 / 时间）",!c.saving && !c.loading,"导出按当前类型、级别和天数筛选；服务端导出暂不应用关键词。文件可能含用户资料，请选择合适的保存位置。") { exportPath = "/api/admin/audit-logs.csv?type=${Uri.encode(type)}&level=$level&days=$days"; exportFile.launch("weshirt-audit-${java.time.LocalDate.now()}.csv") }
-        Text("共 ${c.document.optInt("total")} 条，当前最多显示 200 条。")
-        c.document.arrayRows("events").forEach { event ->
+        Text("共 ${c.document.optInt("total")} 条，当前最多显示 200 条。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val events = c.document.arrayRows("events")
+        if (!c.loading && events.isEmpty()) AdminEmptyState("当前筛选条件下暂无审计日志")
+        events.forEach { event ->
             AdminCard(event.text("action").ifBlank { event.text("type") }) {
                 AdminFacts(event,listOf("at" to "时间","id" to "事件 ID","eventId" to "追踪 ID","level" to "级别","type" to "类型","actorNick" to "操作者","actorId" to "操作者账号","target" to "操作对象","ip" to "来源","status" to "状态码","message" to "说明"))
                 val detail = event.optJSONObject("detail") ?: JSONObject()
@@ -57,8 +60,10 @@ import org.json.JSONObject
             AdminFacts(summary,listOf("auditsToday" to "今日上报","auditsTotal" to "累计上报","messages" to "留言"))
             summary.arrayRows("topMachines").forEach { Text("${it.text("machineId")} · ${it.optInt("count")} 次") }
         }
-        AdminAction("清理 30 天前凭证照片",operate && !c.saving,"将永久清理 30 天前的凭证照片，上报事件仍会保留。") { c.act("/api/admin/purge-audit-photos?days=30&apply=1",refresh=path) }
-        c.document.arrayRows("items").forEach { audit ->
+        AdminAction("清理 30 天前凭证照片",operate && !c.saving,"将永久清理 30 天前的凭证照片，上报事件仍会保留。", tone = AdminActionTone.Destructive) { c.act("/api/admin/purge-audit-photos?days=30&apply=1",refresh=path) }
+        val items = c.document.arrayRows("items")
+        if (!c.loading && items.isEmpty()) AdminEmptyState("暂无上报事件和凭证记录")
+        items.forEach { audit ->
             AdminCard(audit.text("machineId")) {
                 AdminFacts(audit,listOf("auditId" to "事件","at" to "时间","requesterNick" to "申请人","requesterId" to "申请账号","occupierNick" to "被查用户","occupierId" to "被查账号","urgeCount" to "已提醒次数"))
                 listOf("occ" to "衣物占用照","around" to "机器周围照").forEach { (kind,label) -> AdminAction(label,!c.saving && !c.loading) {

@@ -1,11 +1,14 @@
 package com.laoke.weshirt.ui
 
 import android.util.Base64
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -78,6 +81,7 @@ internal fun dryerResultText(result:JSONObject):String = when {
 private fun queueTime(value:String)=runCatching{DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))}.getOrDefault("待确认")
 
 @Composable internal fun MachineActions(machine:Machine,state:AppState,vm:AppViewModel,session:MachineActionSession,login:()->Unit) {
+    val haptics=rememberUiHaptics()
     val frozen=MachineActionSnapshot(state.endpoint,state.profile?.id,state.building,machine)
     var confirmation by remember { mutableStateOf<MachineConfirmation?>(null) }
     var duration by remember(machine.id,machine.kind){mutableIntStateOf(if(machine.kind=="dryer")60 else 30)}
@@ -89,39 +93,52 @@ private fun queueTime(value:String)=runCatching{DateTimeFormatter.ofPattern("HH:
     val boardAllowed=state.profile!=null && state.access.optJSONObject("permissions")?.optJSONObject("board")?.optBoolean("operate")==true
     val queueAllowed=state.profile!=null && state.access.optJSONObject("permissions")?.optJSONObject("queue")?.optBoolean("operate")==true
     fun ask(action:String,title:String,message:String,minutes:Int=duration) {
+        haptics.tick()
         if(state.profile==null){login();return}
         confirmation=MachineConfirmation(frozen,action,title,message,minutes,mine?.str("id").orEmpty())
     }
     if(machine.occupantId.isNotBlank() && machine.occupantId != state.profile?.id && (machine.state=="abnormal" || machine.suspectedUncollected)) {
-        OutlinedButton(onClick={ask("urge","确认提醒取衣","${machine.name}\n请先现场确认程序已结束且衣物仍在。每台机器 5 分钟最多提醒一次。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth()){Text("提醒登记人取衣")}
+        OutlinedButton(onClick={ask("urge","确认提醒取衣","${machine.name}\n请先现场确认程序已结束且衣物仍在。每台机器 5 分钟最多提醒一次。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("提醒登记人取衣")}
     }
     if(machine.state=="faulty") {
-        Text("机器显示故障，现场确认恢复后才能提交恢复报告。",style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={ask("recover","确认上报已恢复","${machine.name}\n我已在现场检查，机器恢复正常。此次仅记录恢复报告，不代表机器已空闲。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth()){Text("现场已恢复正常")}
+        Text("机器显示故障，现场确认恢复后才能提交恢复报告。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick={ask("recover","确认上报已恢复","${machine.name}\n我已在现场检查，机器恢复正常。此次仅记录恢复报告，不代表机器已空闲。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("现场已恢复正常")}
     }
     if(machine.kind=="dryer" && machine.occupantId.isNotBlank() && machine.state in listOf("occupied","abnormal")) {
-        OutlinedButton(onClick={ask("stuck","确认烘干现场异常","${machine.name}\n请先检查机器，确认剩余时间长时间不变，疑似跳闸或断电。此报告会尝试通知登记人；30 分钟内不重复发送。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth()){Text("烘干疑似跳闸 · 现场反馈")}
-        Text("页面不会因倒计时或网络延迟自动发出跳闸通知。",style=MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick={ask("stuck","确认烘干现场异常","${machine.name}\n请先检查机器，确认剩余时间长时间不变，疑似跳闸或断电。此报告会尝试通知登记人；30 分钟内不重复发送。")},enabled=!busy && (state.profile==null || boardAllowed),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("烘干疑似跳闸 · 现场反馈")}
+        Text("页面不会因倒计时或网络延迟自动发出跳闸通知。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if(proof && machine.occupantId.isNotBlank() && machine.occupantId != state.profile?.id) MachineProofForm(machine,state,vm,session,{proof=false}){reveal=it;proof=false}
-    HorizontalDivider()
-    Text("排队预约",style=MaterialTheme.typography.titleMedium)
+    AnimatedSectionVisibility(visible=proof && machine.occupantId.isNotBlank() && machine.occupantId != state.profile?.id) {
+        MachineProofForm(machine,state,vm,session,{proof=false}){reveal=it;proof=false}
+    }
+    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.6f))
+    Text("排队预约",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
     if(mine!=null) {
-        Text("我的排位 · 第 ${mine.optInt("position")} 位\n预计 ${queueTime(mine.str("startAt"))} 可使用")
-        OutlinedButton(onClick={ask("cancelQueue","确认取消预约","${machine.name}\n取消后将释放你的排队位置。")},enabled=!busy && queueAllowed,modifier=Modifier.fillMaxWidth()){Text("取消这台机器的预约")}
+        Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer) {
+            Text("我的排位 · 第 ${mine.optInt("position")} 位\n预计 ${queueTime(mine.str("startAt"))} 可使用",Modifier.fillMaxWidth().padding(12.dp),style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium)
+        }
+        OutlinedButton(onClick={ask("cancelQueue","确认取消预约","${machine.name}\n取消后将释放你的排队位置。")},enabled=!busy && queueAllowed,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("取消这台机器的预约")}
     } else {
         val durations=if(machine.kind=="dryer")(10..180 step 10).toList() else listOf(30,42,50,70)
-        ChoiceRow("预计使用时长",durations.map{it.toString() to "$it 分钟"},duration.toString(),!busy){duration=it.toInt()}
-        OutlinedButton(onClick={ask("queue","确认加入预约","${machine.name}\n预计使用 $duration 分钟；排队按当前机器剩余时间和前方队列估算，实际以上游与现场为准。")},enabled=!busy && machine.state!="faulty" && (state.profile==null || queueAllowed),modifier=Modifier.fillMaxWidth()){Text("等这台 · 加入排队")}
+        ChoiceRow("预计使用时长",durations.map{it.toString() to "$it 分钟"},duration.toString(),!busy){haptics.tick();duration=it.toInt()}
+        FilledTonalButton(onClick={ask("queue","确认加入预约","${machine.name}\n预计使用 $duration 分钟；排队按当前机器剩余时间和前方队列估算，实际以上游与现场为准。")},enabled=!busy && machine.state!="faulty" && (state.profile==null || queueAllowed),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("等这台 · 加入排队")}
     }
     queues.forEach{q-> key(q.str("id")) {
-        Text("${q.optInt("position")}. ${if(q.optBoolean("mine"))"我" else q.str("nick","等待者")} · ${q.optInt("durationMin")} 分钟\n预计 ${queueTime(q.str("startAt"))} 开始 · 等待约 ${q.optInt("waitMin").coerceAtLeast(0)} 分钟",style=MaterialTheme.typography.bodySmall)
+        val isMine=q.optBoolean("mine")
+        Surface(
+            shape=RoundedCornerShape(14.dp),
+            color=if(isMine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.45f)),
+        ) {
+            Text("${q.optInt("position")}. ${if(isMine)"我" else q.str("nick","等待者")} · ${q.optInt("durationMin")} 分钟\n预计 ${queueTime(q.str("startAt"))} 开始 · 等待约 ${q.optInt("waitMin").coerceAtLeast(0)} 分钟",Modifier.fillMaxWidth().padding(12.dp),style=MaterialTheme.typography.bodySmall)
+        }
     }}
-    if(queues.isEmpty()) Text("目前无人排队",style=MaterialTheme.typography.bodySmall)
-    if(queues.any{it.optBoolean("uncertain")}) Text("设备结束时间暂不明确，队列已按完整周期保守估算。",style=MaterialTheme.typography.bodySmall)
-    Text("结束前约 3 分钟和设备确认结束时提醒；预计时间归零不代表已经结束。",style=MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick={vm.refresh()},enabled=!busy && !state.loading,modifier=Modifier.fillMaxWidth()){Text("刷新状态与排队")}
+    if(queues.isEmpty()) Text("目前无人排队",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(queues.any{it.optBoolean("uncertain")}) Text("设备结束时间暂不明确，队列已按完整周期保守估算。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("结束前约 3 分钟和设备确认结束时提醒；预计时间归零不代表已经结束。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(onClick={haptics.tick();vm.refresh()},enabled=!busy && !state.loading,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){Text("刷新状态与排队")}
     confirmation?.let{action->AlertDialog(onDismissRequest={if(!busy)confirmation=null},title={Text(action.title)},text={Text(action.message)},confirmButton={TextButton(enabled=!busy,onClick={
+        haptics.confirm()
         confirmation=null
         val resource=if(action.action in listOf("queue","cancelQueue"))"queue" else "board"
         session.run(action.snapshot,resource){
@@ -160,9 +177,9 @@ private fun queueTime(value:String)=runCatching{DateTimeFormatter.ofPattern("HH:
     var empty by remember(scopeKey){mutableStateOf(false)};var compressing by remember{mutableStateOf(false)}
     var confirm by remember{mutableStateOf<Triple<MachineActionSnapshot,String,String>?>(null)}
     val enabled=!state.busy && !session.busy && !compressing
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("已累计提醒 3 次 · 查看手机号需现场凭证",style=MaterialTheme.typography.titleSmall)
-        Row {Checkbox(empty,{empty=it},enabled=enabled);Text("我确认机器周围没有可放衣物的空桶",Modifier.weight(1f))}
+    Card(Modifier.fillMaxWidth().smoothContentSize(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer)){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("已累计提醒 3 次 · 查看手机号需现场凭证",style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+        ToggleableCheckRow(checked=empty,onCheckedChange={empty=it},label="我确认机器周围没有可放衣物的空桶",enabled=enabled)
         listOf("occupied" to "衣物占用照（拍到桶内衣物）","around" to "机器周围照（拍清周围无空桶）").forEach{(kind,title)->
             val image=if(kind=="occupied")occupied else around
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(title,Modifier.weight(1f));NativeAttachmentActions(enabled,scopeKey+"|"+kind,onMedia={uri,cleanup->

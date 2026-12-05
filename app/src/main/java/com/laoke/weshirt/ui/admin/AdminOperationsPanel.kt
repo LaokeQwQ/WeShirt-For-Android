@@ -26,7 +26,7 @@ import org.json.JSONObject
         AdminField("结束小时（含该整点）", end, { end = it }, operate && !c.saving, numeric = true)
         AdminField("指定小时（可选，逗号分隔）", hours, { hours = it }, operate && !c.saving)
         Text("默认 8:00–22:00；状态与上次成功播报相同时跳过。留空按开始至结束每小时检查。")
-        AdminAction("保存播报设置", operate && !c.saving, "保存后按新的整点计划播报。") {
+        AdminAction("保存播报设置", operate && !c.saving, "保存后按新的整点计划播报。", tone = AdminActionTone.Primary) {
             val a = start.toIntOrNull(); val b = end.toIntOrNull()
             val parts = hours.trim().split(Regex("[,，\\s]+")).filter(String::isNotBlank)
             val parsed = parts.mapNotNull(String::toIntOrNull).distinct().sorted()
@@ -35,7 +35,9 @@ import org.json.JSONObject
         }
     }
     AdminChoice("管理员通知", filter, listOf("open" to "待处理", "unread" to "未读", "all" to "全部"), { filter = it })
-    c.document.arrayRows("alerts").filter { filter == "all" || if (filter == "unread") it.text("readAt").isBlank() else it.text("resolvedAt").isBlank() }.forEach { alert ->
+    val alerts = c.document.arrayRows("alerts").filter { filter == "all" || if (filter == "unread") it.text("readAt").isBlank() else it.text("resolvedAt").isBlank() }
+    if (!c.loading && alerts.isEmpty()) AdminEmptyState("当前筛选条件下暂无管理员通知")
+    alerts.forEach { alert ->
         AdminCard(alert.text("title").ifBlank { "运营通知" }) {
             AdminFacts(alert, listOf("severity" to "级别", "lastAt" to "最近发生", "count" to "累计次数", "message" to "说明", "resolvedAt" to "解决时间"))
             val channels = alert.optJSONObject("channels") ?: JSONObject()
@@ -44,7 +46,7 @@ import org.json.JSONObject
                 AdminFacts(it,listOf("status" to "状态码","eventId" to "事件"))
             } }
             if (alert.text("readAt").isBlank()) AdminAction("标为已读", operate && !c.saving) { c.act("$path/alerts/${Uri.encode(alert.text("id"))}", "PATCH", JSONObject().put("read", true)) }
-            AdminAction(if (alert.text("resolvedAt").isBlank()) "标为已解决" else "重新打开", operate && !c.saving) { c.act("$path/alerts/${Uri.encode(alert.text("id"))}", "PATCH", JSONObject().put("resolved", alert.text("resolvedAt").isBlank())) }
+            AdminAction(if (alert.text("resolvedAt").isBlank()) "标为已解决" else "重新打开", operate && !c.saving, tone = if (alert.text("resolvedAt").isBlank()) AdminActionTone.Primary else AdminActionTone.Secondary) { c.act("$path/alerts/${Uri.encode(alert.text("id"))}", "PATCH", JSONObject().put("resolved", alert.text("resolvedAt").isBlank())) }
         }
     }
 }

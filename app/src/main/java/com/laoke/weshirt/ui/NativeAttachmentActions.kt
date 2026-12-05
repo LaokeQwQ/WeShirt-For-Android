@@ -15,11 +15,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -112,15 +115,38 @@ fun NativeAttachmentActions(
         file = { if (currentEnabled && pendingScope == null) { menu = false; pendingScope = scopeKey; document.launch(if (imagesOnly) arrayOf("image/*") else arrayOf("image/*", "video/mp4", "video/quicktime")) } })
     if (content != null) content(actions)
     else {
-        IconButton(onClick = actions.toggle, enabled = available) { Icon(Icons.Outlined.Add, "添加图片、视频或拍摄") }
+        val haptics = rememberUiHaptics()
+        IconButton(onClick = { haptics.tick(); actions.toggle() }, enabled = available, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Add, "添加图片、视频或拍摄")
+        }
         if (menu) AlertDialog(onDismissRequest = actions.close, title = { Text("添加附件") }, text = {
-            Column {
-                TextButton(onClick = actions.gallery, enabled = available) { Text("从相册选择") }
-                TextButton(onClick = actions.photo, enabled = available) { Text("相机拍照") }
-                if (!imagesOnly) TextButton(onClick = actions.video, enabled = available) { Text("录制视频（最多30秒）") }
-                TextButton(onClick = actions.file, enabled = available) { Text("从文件选择") }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                AttachmentDialogOption("从相册选择", Icons.Outlined.PhotoLibrary, available) { haptics.tick(); actions.gallery() }
+                AttachmentDialogOption("相机拍照", Icons.Outlined.PhotoCamera, available) { haptics.tick(); actions.photo() }
+                if (!imagesOnly) AttachmentDialogOption("录制视频（最多30秒）", Icons.Outlined.Videocam, available) { haptics.tick(); actions.video() }
+                AttachmentDialogOption("从文件选择", Icons.AutoMirrored.Outlined.InsertDriveFile, available) { haptics.tick(); actions.file() }
             }
         }, confirmButton = { TextButton(onClick = actions.close) { Text("取消") } })
+    }
+}
+
+@Composable
+private fun AttachmentDialogOption(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
     }
 }
 
@@ -130,22 +156,38 @@ data class AttachmentActions(val expanded: Boolean, val enabled: Boolean, val to
 
 @Composable
 internal fun AttachmentComposerPanel(actions: AttachmentActions) {
-    Surface(Modifier.fillMaxWidth().testTag("channel-attachment-panel"), color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
+    Surface(
+        Modifier.fillMaxWidth().testTag("channel-attachment-panel"),
+        color = scheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("添加内容", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = actions.close, modifier = Modifier.size(40.dp).testTag("channel-attachments-close")) { Icon(Icons.Outlined.Close, "收起附件面板") }
+                Text("添加内容", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                IconButton(onClick = { haptics.tick(); actions.close() }, modifier = Modifier.size(48.dp).testTag("channel-attachments-close")) {
+                    Icon(Icons.Outlined.Close, "收起附件面板")
+                }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     listOf(Triple("图库", Icons.Outlined.PhotoLibrary, actions.gallery), Triple("拍照", Icons.Outlined.PhotoCamera, actions.photo)),
                     listOf(Triple("视频 · 30秒内", Icons.Outlined.Videocam, actions.video), Triple("文件", Icons.AutoMirrored.Outlined.InsertDriveFile, actions.file))
                 ).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (title, icon, click) ->
-                            FilledTonalButton(onClick = click, enabled = actions.enabled, modifier = Modifier.weight(1f).heightIn(min = 64.dp), shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(10.dp)) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Icon(icon, null, Modifier.size(24.dp)); Text(title, style = MaterialTheme.typography.labelMedium)
+                            FilledTonalButton(
+                                onClick = { haptics.tick(); click() },
+                                enabled = actions.enabled,
+                                modifier = Modifier.weight(1f).heightIn(min = 68.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(icon, null, Modifier.size(24.dp))
+                                    Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

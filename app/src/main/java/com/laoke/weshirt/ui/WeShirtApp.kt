@@ -6,9 +6,22 @@ import com.laoke.weshirt.room.RoomScene
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.LocalLaundryService
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -17,9 +30,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.laoke.weshirt.ui.assistant.AssistantScreen
 import com.laoke.weshirt.ui.assistant.AssistantTitle
@@ -84,24 +101,55 @@ import kotlinx.coroutines.flow.map
                 if (snackbar.showSnackbar(newest.str("title", "预约提醒") + " · " + newest.str("machineName"), "查看", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) queueInbox = true
             }
         }
+        val haptics = rememberUiHaptics()
         val roomOccluded = selected != null || display || buildingPicker || updateDialog || queueInbox || backgroundSettings ||
             state.pendingShare != null || state.announcements.isNotEmpty()
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-            TopAppBar(title = {
-                when (state.tab) {
-                    0 -> Column {
-                        Text("WeShirt", style = MaterialTheme.typography.titleLarge)
-                        Text("把等衣的时间，留给生活", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                title = {
+                    AnimatedContent(
+                        targetState = state.tab,
+                        transitionSpec = { UiMotion.pageTransition() },
+                        label = "topBarTitle",
+                    ) { tab ->
+                        when (tab) {
+                            0 -> Column {
+                                Text("WeShirt", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                                Text("把等衣的时间，留给生活", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            1 -> Text("我的洗衣", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            2 -> Text("频道", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            4 -> AssistantTitle()
+                            else -> Text("我的", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    1 -> Text("我的洗衣", style = MaterialTheme.typography.titleLarge)
-                    2 -> Text("频道", style = MaterialTheme.typography.titleLarge)
-                    4 -> AssistantTitle()
-                    else -> Text("我的", style = MaterialTheme.typography.titleLarge)
-                }
-            }, actions = {
-                if(state.tab == 0) FilledTonalButton(onClick = { buildingPicker = true }, enabled = state.authReady, contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp)); Text(state.buildings.find { it.code == state.building }?.name ?: "选择楼栋") }
-                if (state.tab == 0) IconButton(onClick = { display = true }, enabled = state.building.isNotBlank()) { Icon(Icons.Outlined.Fullscreen, "大屏看板") }
-            })
+                },
+                actions = {
+                    if (state.tab == 0) {
+                        FilledTonalButton(
+                            onClick = { haptics.tick(); buildingPicker = true },
+                            enabled = state.authReady,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = state.buildings.find { it.code == state.building }?.name ?: "选择楼栋",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 148.dp),
+                            )
+                        }
+                        IconButton(onClick = { haptics.tick(); display = true }, enabled = state.building.isNotBlank()) {
+                            Icon(Icons.Outlined.Fullscreen, "大屏看板")
+                        }
+                    }
+                },
+            )
         }, bottomBar = {
             WeShirtNavigation(state) { if (it != state.tab) vm.tab(it) }
 
@@ -143,12 +191,50 @@ import kotlinx.coroutines.flow.map
                 confirmButton = { TextButton(onClick = { updateDialog = false }) { Text("关闭") } })
         }
         if (!state.authReady) return@WeShirtTheme
-        if(buildingPicker) AlertDialog(onDismissRequest = { buildingPicker = false }, title = { Text("选择住宿楼") }, text = {
-            Column { if(state.buildings.isEmpty()) Text("暂无可用楼栋，请稍后刷新")
-                state.buildings.forEach { b -> TextButton(onClick = { vm.selectBuilding(b.code); buildingPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(b.name); if(b.code == state.building) Icon(Icons.Outlined.Check, null) } }
-                if(state.profile != null) Text("每人仅可自行修改一次，之后请联系管理员。", style = MaterialTheme.typography.bodySmall)
-            }
-        }, confirmButton = { TextButton(onClick = { buildingPicker = false }) { Text("返回") } })
+        if (buildingPicker) AlertDialog(
+            onDismissRequest = { buildingPicker = false },
+            title = { Text("选择住宿楼") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.buildings.isEmpty()) Text("暂无可用楼栋，请稍后刷新", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    state.buildings.forEach { b ->
+                        val picked = b.code == state.building
+                        Surface(
+                            onClick = { haptics.tick(); vm.selectBuilding(b.code); buildingPicker = false },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = if (picked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = b.name,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (picked) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (state.profile != null) {
+                        Text(
+                            "每人仅可自行修改一次，之后请联系管理员。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { buildingPicker = false }) { Text("返回") } },
+        )
         if (state.announcements.isEmpty()) ReminderPermissionGuidance(state, backgroundSettings, { backgroundSettings = false }, onRequestNotifications, onRequestBackground)
         OverdueCollectionPrompt(state, vm, enabled = !display && selected == null && state.pendingShare == null && !buildingPicker && !backgroundSettings && !queueInbox)
         if (queueInbox && state.profile != null) com.laoke.weshirt.ui.social.QueueNoticeDialog(state, vm) { queueInbox = false }
@@ -163,35 +249,92 @@ import kotlinx.coroutines.flow.map
         state.announcements.firstOrNull()?.let { announcement -> AlertDialog(onDismissRequest = { vm.dismissAnnouncement(false) }, title = { Text(announcement.str("title", "公告")) }, text = { LazyColumn { item { NativeMarkdown(announcement.str("markdown", announcement.str("content"))) } } }, dismissButton = { TextButton(onClick = { vm.dismissAnnouncement(false) }, enabled = !state.busy) { Text("退出") } }, confirmButton = { TextButton(onClick = { vm.dismissAnnouncement(true) }, enabled = !state.busy) { Text("不再提醒并退出") } }) }
     }
 }
+private data class NavTabSpec(
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val index: Int,
+)
+
 @Composable internal fun WeShirtNavigation(state: AppState, select: (Int) -> Unit) {
-    NavigationBar {
-        listOf(Triple("洗衣房", Icons.Outlined.LocalLaundryService, 0), Triple("我的洗衣", Icons.Outlined.Schedule, 1),
-            Triple("AI 助手", Icons.Outlined.AutoAwesome, 4), Triple("频道", Icons.Outlined.ChatBubbleOutline, 2), Triple("我的", Icons.Outlined.PersonOutline, 3)).forEach { (label, icon, index) ->
-            NavigationBarItem(selected = state.tab == index, onClick = { select(index) }, modifier = Modifier.testTag("navigation:$index"),
-                icon = { BadgedBox(badge = {
-                    if (index == 2 && state.messageNotices.any { it.str("readAt").isBlank() }) Badge(containerColor = androidx.compose.ui.graphics.Color(0xFFD87717)) { Text("@") }
-                    if (index == 1 && state.queueNotices.any { it.optBoolean("active") && it.str("readAt").isBlank() }) Badge { Text("!") }
-                }) { Icon(icon, label) } }, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) })
+    val haptics = rememberUiHaptics()
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val mentionUnread = state.messageNotices.any { it.str("readAt").isBlank() }
+    val queueUnread = state.queueNotices.any { it.optBoolean("active") && it.str("readAt").isBlank() }
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        listOf(
+            NavTabSpec("洗衣房", Icons.Outlined.LocalLaundryService, Icons.Filled.LocalLaundryService, 0),
+            NavTabSpec("我的洗衣", Icons.Outlined.Schedule, Icons.Filled.Schedule, 1),
+            NavTabSpec("AI 助手", Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome, 4),
+            NavTabSpec("频道", Icons.Outlined.ChatBubbleOutline, Icons.Filled.ChatBubble, 2),
+            NavTabSpec("我的", Icons.Outlined.PersonOutline, Icons.Filled.Person, 3),
+        ).forEach { tab ->
+            val selected = state.tab == tab.index
+            NavigationBarItem(
+                selected = selected,
+                onClick = {
+                    if (!selected) haptics.tick()
+                    select(tab.index)
+                },
+                modifier = Modifier.testTag("navigation:${tab.index}"),
+                icon = {
+                    BadgedBox(badge = {
+                        when (tab.index) {
+                            2 -> androidx.compose.animation.AnimatedVisibility(
+                                visible = mentionUnread,
+                                enter = scaleIn(tween(UiMotion.FastMs)) + fadeIn(tween(UiMotion.FastMs)),
+                                exit = scaleOut(tween(UiMotion.FastMs)) + fadeOut(tween(UiMotion.FastMs)),
+                            ) {
+                                Badge(
+                                    containerColor = warningAccentColor(),
+                                    contentColor = if (dark) Color(0xFF3E2400) else Color.White,
+                                ) { Text("@") }
+                            }
+                            1 -> androidx.compose.animation.AnimatedVisibility(
+                                visible = queueUnread,
+                                enter = scaleIn(tween(UiMotion.FastMs)) + fadeIn(tween(UiMotion.FastMs)),
+                                exit = scaleOut(tween(UiMotion.FastMs)) + fadeOut(tween(UiMotion.FastMs)),
+                            ) {
+                                Badge { Text("!") }
+                            }
+                        }
+                    }) { Icon(if (selected) tab.selectedIcon else tab.icon, tab.label) }
+                },
+                label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
+            )
         }
     }
 }
 
 @Composable internal fun SessionRestoringPanel(state: AppState, retry: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(28.dp).testTag("session-restoring"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Outlined.AccountCircle, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(72.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.AccountCircle, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
         Spacer(Modifier.height(20.dp))
-        Text(if (state.sessionRestoring) "正在恢复账号" else "暂时未能连接", style = MaterialTheme.typography.titleLarge)
+        Text(if (state.sessionRestoring) "正在恢复账号" else "暂时未能连接", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        Text(state.authError ?: "正在同步资料，请稍候。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.authError != null) TextButton(onClick = retry, enabled = !state.sessionRestoring) { Text("重试恢复") }
+        Text(state.authError ?: "正在同步资料，请稍候。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (state.authError != null) {
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(onClick = retry, enabled = !state.sessionRestoring) { Text("重试恢复") }
+        }
     }
 }
 
 @Composable fun EmptyPanel(title: String, subtitle: String, icon: ImageVector, action: String? = null, onAction: () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Spacer(Modifier.height(32.dp)); Icon(icon, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.headlineSmall); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if(action != null) Button(onClick = onAction) { Text(action) }
+    Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(28.dp))
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(72.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (action != null) Button(onClick = onAction) { Text(action) }
     }
 }
 @Composable fun NativeMarkdown(text: String, assistantReply: Boolean = false, streaming: Boolean = false) {

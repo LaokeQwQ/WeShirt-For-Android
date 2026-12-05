@@ -56,14 +56,14 @@ import org.json.JSONObject
         if(protocol=="anthropic")AdminChoice("Claude 思考方式",thinking,listOf("auto" to "自动匹配","adaptive" to "Adaptive","budget" to "Token budget"),{thinking=it},edit)
         AdminField("每日提问额度（1–10000）",daily,{daily=it},edit,numeric=true)
         AdminField("每分钟模型请求（1–30）",minute,{minute=it},edit,numeric=true)
-        Text("每分钟30次为硬上限，工具续问和失败也计数。上下文最多128k，自动提取压缩早期对话。Skills 和当前楼栋的只读 MCP 自动可用。")
+        Text("每分钟 30 次为硬上限，工具续问和失败也计数。上下文最多 128k，自动提取压缩早期对话。当前楼栋的只读 MCP 自动可用。", style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
         AdminChoice("平台默认提示词",active,profiles.map{it.text("id") to it.text("name")},{id->profiles=editedProfiles();active=id},edit)
         AdminField("模板名称",promptName,{promptName=it.take(40)},edit)
         AdminField("模板内容",promptText,{promptText=it.take(6000)},edit,multiline=true)
         AdminAction("新建提示词模板",edit && profiles.size<8){val row=JSONObject().put("id","prompt-"+java.util.UUID.randomUUID()).put("name","新模板").put("text","请简洁说明洗衣安排。");profiles=editedProfiles()+row;active=row.text("id")}
-        AdminAction("删除当前模板",edit && profiles.size>1,"删除后需保存模型设置才会生效。"){profiles=profiles.filter{it.text("id")!=active};active=profiles.first().text("id")}
-        Text("用户可编辑、切换自己的模板；平台模板不会授予任何写入工具。")
-        AdminAction("保存模型设置",edit,"将更新协议、模型、默认模板和调用额度。"){
+        AdminAction("删除当前模板",edit && profiles.size>1,"删除后需保存模型设置才会生效。", tone = AdminActionTone.Destructive){profiles=profiles.filter{it.text("id")!=active};active=profiles.first().text("id")}
+        Text("平台提示词仅使用只读工具，不会授予任何写入权限。", style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+        AdminAction("保存模型设置",edit,"将更新协议、模型、默认模板和调用额度。", tone = AdminActionTone.Primary){
             val a=daily.toIntOrNull();val b=minute.toIntOrNull()
             if(a==null || b==null || a !in 1..10000 || b !in 1..30 || Uri.parse(endpoint).scheme!="https" || model.isBlank())c.localError("请检查 HTTPS 端点、模型 ID 和调用额度")
             else {

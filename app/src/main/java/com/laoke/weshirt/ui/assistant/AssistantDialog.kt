@@ -1,25 +1,37 @@
 package com.laoke.weshirt.ui.assistant
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.History
-import com.laoke.weshirt.ui.EmptyPanel
-import com.laoke.weshirt.ui.SessionRestoringPanel
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
+import com.laoke.weshirt.ui.EmptyPanel
+import com.laoke.weshirt.ui.SessionRestoringPanel
+import com.laoke.weshirt.ui.UiMotion
+import com.laoke.weshirt.ui.rememberUiHaptics
 import com.laoke.weshirt.ui.user.*
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -42,6 +54,8 @@ private data class AssistantConfirmation(val title: String, val message: String,
 @Composable private fun AssistantConversation(state: AppState, vm: AppViewModel) {
     val session = rememberUserFeatureSession(state, vm)
     val focus = LocalFocusManager.current
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
     val snapshot = state.assistant.takeIf { it.scope?.origin == state.endpoint && it.scope?.userId == state.profile?.id } ?: AssistantSnapshot()
     val panels = snapshot.panels
     var status by remember(session) { mutableStateOf(panels["status"]?.data) }
@@ -65,6 +79,13 @@ private data class AssistantConfirmation(val title: String, val message: String,
     val canSend = canChat && (input.isNotBlank() || photo != null) && input.length <= 1000 && !session.busy
     val conversationScroll = rememberLazyListState()
     val historyPanelNames = setOf("history")
+    val nearBottom by remember {
+        derivedStateOf {
+            val info = conversationScroll.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        }
+    }
 
     fun load() { vm.preloadAssistant(force = true, names = AssistantPreloader.OPEN_PANELS) }
     fun refreshOpenHistory() {
@@ -135,21 +156,65 @@ private data class AssistantConfirmation(val title: String, val message: String,
             if (last >= 0) conversationScroll.scrollToItem(last)
         }
     }
+    LaunchedEffect(draftReply.length) {
+        if (streaming && draftReply.isNotEmpty() && nearBottom) {
+            val last = conversationScroll.layoutInfo.totalItemsCount - 1
+            if (last >= 0) conversationScroll.scrollToItem(last)
+        }
+    }
 
     Column(Modifier.fillMaxSize().imePadding().testTag("assistant-page")) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
-            IconButton(onClick = {
-                historyOpen = true
-                vm.preloadAssistant(force = true, names = historyPanelNames)
-            }, modifier = Modifier.testTag("assistant-open-history")) { Icon(Icons.Outlined.History, "查看聊天记录") }
-            IconButton(onClick = ::load, enabled = !session.busy) { Icon(Icons.Outlined.Refresh, "刷新助手状态") }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = (messages.isNotEmpty() || draftQuestion != null) && !streaming,
+                    enter = fadeIn(tween(UiMotion.FastMs)),
+                    exit = fadeOut(tween(UiMotion.FastMs)),
+                ) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            messages = emptyList()
+                            contextInfo = null
+                            draftQuestion = null
+                            draftReply = ""
+                            streamBuffer.clear()
+                            streamInterrupted = false
+                            safetyNotice = null
+                            conversationId = java.util.UUID.randomUUID().toString()
+                        },
+                        enabled = !session.busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.AddComment, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("新对话")
+                    }
+                }
+            }
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    historyOpen = true
+                    vm.preloadAssistant(force = true, names = historyPanelNames)
+                },
+                modifier = Modifier.size(48.dp).testTag("assistant-open-history"),
+            ) { Icon(Icons.Outlined.History, "查看聊天记录") }
+            IconButton(
+                onClick = { haptics.tick(); load() },
+                enabled = !session.busy,
+                modifier = Modifier.size(48.dp),
+            ) { Icon(Icons.Outlined.Refresh, "刷新助手状态") }
         }
         val welcome = messages.isEmpty() && draftQuestion == null
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("assistant-conversation"),
             state = conversationScroll,
-            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             val statusPanel = panels["status"]
-            if (statusPanel?.loading == true || statusPanel?.error != null) item {
+            if (statusPanel?.loading == true || statusPanel?.error != null) item(key = "assistant-status-panel") {
                 AssistantPanelFeedback("status", statusPanel, "助手状态") { vm.preloadAssistant(force = true, names = setOf("status")) }
             }
             status?.let { info ->
@@ -158,12 +223,34 @@ private data class AssistantConfirmation(val title: String, val message: String,
                     info.str("dormBuilding").isBlank() -> "请先在设置中绑定住宿楼，助手会查询你所在楼栋的机器。"
                     else -> null
                 }
-                if (statusMessage != null) item {
-                    Text(statusMessage, Modifier.testTag("assistant-status-card"),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (statusMessage != null) item(key = "assistant-status-notice") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().testTag("assistant-status-card"),
+                    ) {
+                        Row(
+                            Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = scheme.primary)
+                            Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
-            if(contextInfo?.optBoolean("compressed")==true)item{Text("较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",style=MaterialTheme.typography.bodySmall)}
+            if (contextInfo?.optBoolean("compressed") == true) item(key = "assistant-compressed") {
+                Surface(shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "较早的对话已自动压缩，近期问题保留原文；需要时请补充细节。",
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (welcome) item("assistant-welcome") {
                 AssistantWelcome(state.profile?.nick, Modifier.fillParentMaxHeight(.78f))
             }
@@ -176,13 +263,24 @@ private data class AssistantConfirmation(val title: String, val message: String,
                 item("stream-answer") {
                     AssistantMessage(false, draftReply.ifBlank { if (streaming) "正在思考…" else "本次回答未完成" },
                         Modifier.testTag("assistant-stream-answer"), streaming = streaming) {
-                        if (streamInterrupted) Text("回答已中断，可打开聊天记录查看是否保存。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (streaming) TextButton(onClick = {
-                            session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
-                            refreshOpenHistory()
-                            refreshStatus()
-                        }, modifier = Modifier.testTag("assistant-stop-stream")) { Text("停止生成") }
+                        if (streamInterrupted) Text(
+                            "回答已中断，可打开聊天记录查看是否保存。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        if (streaming) FilledTonalButton(
+                            onClick = {
+                                haptics.tick()
+                                session.cancel(); draftReply = streamBuffer.toString(); streaming = false; streamInterrupted = true
+                                refreshOpenHistory()
+                                refreshStatus()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("assistant-stop-stream"),
+                        ) {
+                            Icon(Icons.Outlined.StopCircle, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("停止生成")
+                        }
                     }
                 }
             }
@@ -196,50 +294,125 @@ private data class AssistantConfirmation(val title: String, val message: String,
             session = session, conversationId = conversationId,
         )
     }
-    if (historyOpen) UserFeatureDialog("聊天记录", { historyOpen = false }) { padding ->
+    if (historyOpen) {
         val history = panels["history"]
         val messagesByTime = history?.data?.optJSONArray("messages")?.objects().orEmpty()
-        LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("assistant-history-page"),
-            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { AssistantPanelFeedback("history", history ?: AssistantPanel(loading = true), "聊天记录") { vm.preloadAssistant(force = true, names = historyPanelNames) } }
-            if (history?.data != null && !history.loading && history.error == null && messagesByTime.isEmpty()) item { Text("暂无聊天记录") }
-            items(messagesByTime) { message ->
-                AssistantMessage(message.str("role") == "user", message.str("content"))
-            }
-            if (messagesByTime.isNotEmpty()) item {
-                TextButton(enabled = !session.busy, onClick = {
-                    confirmation = AssistantConfirmation("清空聊天记录？", "删除当前账号保存的聊天记录。个人记忆单独管理。") {
-                        session.run {
-                            request("/api/assistant/history", "DELETE")
-                            messages = emptyList()
-                            contextInfo = null
-                            draftQuestion = null
-                            draftReply = ""
-                            streamBuffer.clear()
-                            streamInterrupted = false
-                            conversationId = java.util.UUID.randomUUID().toString()
-                            vm.acceptAssistantPanel("history", JSONObject().put("messages", org.json.JSONArray()))
+        UserFeatureDialog(
+            title = "聊天记录",
+            close = { historyOpen = false },
+            actions = {
+                if (messagesByTime.isNotEmpty()) {
+                    TextButton(
+                        enabled = !session.busy,
+                        onClick = {
+                            haptics.reject()
+                            confirmation = AssistantConfirmation("清空聊天记录？", "删除当前账号保存的聊天记录。个人记忆单独管理。") {
+                                session.run {
+                                    request("/api/assistant/history", "DELETE")
+                                    messages = emptyList()
+                                    contextInfo = null
+                                    draftQuestion = null
+                                    draftReply = ""
+                                    streamBuffer.clear()
+                                    streamInterrupted = false
+                                    conversationId = java.util.UUID.randomUUID().toString()
+                                    vm.acceptAssistantPanel("history", JSONObject().put("messages", org.json.JSONArray()))
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                    ) { Text("清空聊天记录") }
+                }
+            },
+        ) { padding ->
+            LazyColumn(
+                Modifier.fillMaxSize().padding(padding).testTag("assistant-history-page"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "history-feedback") {
+                    AssistantPanelFeedback("history", history ?: AssistantPanel(loading = true), "聊天记录") {
+                        vm.preloadAssistant(force = true, names = historyPanelNames)
+                    }
+                }
+                if (history?.data != null && !history.loading && history.error == null && messagesByTime.isEmpty()) {
+                    item(key = "history-empty") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = scheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Outlined.History, null, Modifier.size(30.dp), tint = scheme.onSurfaceVariant)
+                                Text("暂无聊天记录", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                            }
                         }
                     }
-                }) { Text("清空聊天记录") }
+                }
+                items(messagesByTime) { message ->
+                    AssistantMessage(message.str("role") == "user", message.str("content"))
+                }
             }
         }
     }
-    confirmation?.let { ask -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(ask.title) }, text = { Text(ask.message) }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } }, confirmButton = { TextButton(enabled = !session.busy, onClick = { confirmation = null; ask.execute() }) { Text("确认") } }) }
+    confirmation?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { confirmation = null },
+            title = { Text(ask.title) },
+            text = { Text(ask.message) },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton(
+                    enabled = !session.busy,
+                    onClick = { haptics.confirm(); confirmation = null; ask.execute() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                ) { Text("确认") }
+            },
+        )
+    }
 }
 
 @Composable
 internal fun AssistantPanelFeedback(name: String, panel: AssistantPanel?, title: String, retry: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
     if (panel?.loading == true) {
-        Text(if (panel.data == null) "正在读取$title…" else "正在更新$title…",
-            Modifier.testTag("assistant-loading:$name"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth().testTag("assistant-loading:$name"),
+        ) {
+            Text(
+                if (panel.data == null) "正在读取$title…" else "正在更新$title…",
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
     }
     panel?.error?.let { failure ->
-        Surface(Modifier.fillMaxWidth().testTag("assistant-error:$name"), shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${title}暂未更新", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer)
-                Text(failure, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                TextButton(onClick = retry, enabled = !panel.loading, modifier = Modifier.testTag("assistant-retry:$name")) { Text("重试$title") }
+        Surface(
+            Modifier.fillMaxWidth().testTag("assistant-error:$name"),
+            shape = RoundedCornerShape(16.dp),
+            color = scheme.errorContainer,
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = scheme.onErrorContainer)
+                    Text("${title}暂未更新", style = MaterialTheme.typography.labelLarge, color = scheme.onErrorContainer)
+                }
+                Text(failure, style = MaterialTheme.typography.bodySmall, color = scheme.onErrorContainer)
+                TextButton(
+                    onClick = { haptics.tick(); retry() },
+                    enabled = !panel.loading,
+                    modifier = Modifier.testTag("assistant-retry:$name"),
+                ) { Text("重试$title") }
             }
         }
     }

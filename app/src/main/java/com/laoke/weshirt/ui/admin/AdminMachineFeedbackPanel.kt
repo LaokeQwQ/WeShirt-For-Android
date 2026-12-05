@@ -27,26 +27,26 @@ import org.json.JSONObject
         c.info?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (c.loading) Text("读取中…")
         val pagination = c.document.optJSONObject("pagination")
-        Text("第 $page 页 · 共 ${pagination?.optInt("total") ?: 0} 条")
-        c.document.arrayRows("feedback").forEach { row -> key(row.text("id"), row.text("updatedAt")) {
+        val rows = c.document.arrayRows("feedback")
+        if (!c.loading && rows.isEmpty()) AdminEmptyState("当前筛选条件下暂无机器反馈")
+        rows.forEach { row -> key(row.text("id"), row.text("updatedAt")) {
             var target by remember { mutableStateOf(row.text("status")) }
             var resolution by remember { mutableStateOf(row.text("resolution")) }
             val name = row.text("displayName").ifBlank { row.text("originalName").ifBlank { row.text("machineId") } }
-            AdminCard(name) {
-                row.text("originalName").takeIf { it.isNotBlank() && it != name }?.let { Text("原名：$it", style = MaterialTheme.typography.bodySmall) }
-                Text("${state.buildings.find { it.code == row.text("dormBuilding") }?.name ?: row.text("dormBuilding")} · ${mapOf("name" to "名称有误", "location" to "机位不符", "state" to "状态不符", "other" to "其他情况")[row.text("type")].orEmpty()}", style = MaterialTheme.typography.bodySmall)
+            AdminCard(name, nested = true) {
+                row.text("originalName").takeIf { it.isNotBlank() && it != name }?.let { Text("原名：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text("${state.buildings.find { it.code == row.text("dormBuilding") }?.name ?: row.text("dormBuilding")} · ${mapOf("name" to "名称有误", "location" to "机位不符", "state" to "状态不符", "other" to "其他情况")[row.text("type")].orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(row.text("detail"))
                 if (operate && row.optBoolean("canHandle")) {
                     AdminChoice("处理状态", target, statuses, { target = it }, !c.saving)
                     AdminField("处理说明（关闭反馈时必填）", resolution, { resolution = it.take(300) }, !c.saving)
-                    AdminAction("保存处理结果", !c.saving, "$name · ${statuses.find { it.first == target }?.second.orEmpty()}\n$resolution") {
+                    AdminAction("保存处理结果", !c.saving, "$name · ${statuses.find { it.first == target }?.second.orEmpty()}\n$resolution", tone = AdminActionTone.Primary) {
                         if (target in listOf("resolved", "dismissed") && resolution.isBlank()) c.localError("请填写核实和处理说明")
                         else c.act("/api/admin/machine-feedback/${Uri.encode(row.text("id"))}", "PATCH", JSONObject().put("status", target).put("resolution", resolution.trim()), refresh = path)
                     }
-                } else if (row.text("resolution").isNotBlank()) Text("处理说明：${row.text("resolution")}")
+                } else if (row.text("resolution").isNotBlank()) Text("处理说明：${row.text("resolution")}", style = MaterialTheme.typography.bodySmall)
             }
         } }
-        AdminAction("上一页", page > 1 && !c.loading && !c.saving) { page-- }
-        AdminAction("下一页", pagination?.optBoolean("hasMore") == true && !c.loading && !c.saving) { page++ }
+        AdminPaginationBar(page, pagination?.optInt("total") ?: 0, pagination?.optBoolean("hasMore") == true, c.loading || c.saving, { page-- }, { page++ })
     }
 }

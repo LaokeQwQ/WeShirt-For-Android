@@ -5,18 +5,24 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -27,7 +33,9 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.AppState
+import com.laoke.weshirt.ui.UiMotion
 import com.laoke.weshirt.ui.clientFailure
+import com.laoke.weshirt.ui.rememberUiHaptics
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -91,15 +99,46 @@ internal class UserFeatureSession(private val vm: AppViewModel, private val scop
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun UserFeatureDialog(title: String, close: () -> Unit, actions: @Composable RowScope.() -> Unit = {},
                                          content: @Composable (PaddingValues) -> Unit) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } }, actions = actions) }, content = content)
+    val haptics = rememberUiHaptics()
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigationIcon = {
+                            IconButton(onClick = { haptics.tick(); close() }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
+                            }
+                        },
+                        actions = actions,
+                    )
+                },
+                content = content,
+            )
         }
     }
 }
 
 @Composable internal fun FeatureError(session: UserFeatureSession) {
-    session.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    val error = session.error
+    val scheme = MaterialTheme.colorScheme
+    AnimatedVisibility(visible = error != null, enter = UiMotion.bannerEnter(), exit = UiMotion.bannerExit()) {
+        if (error != null) Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = scheme.errorContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = scheme.onErrorContainer)
+                Text(error, color = scheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
 }
 
 @Composable internal fun FeatureAvatar(nick: String, url: String, state: AppState, modifier: Modifier = Modifier) {
@@ -111,7 +150,7 @@ internal class UserFeatureSession(private val vm: AppViewModel, private val scop
             if (url.isNotBlank() && safe && !failed) AsyncImage(
                 ImageRequest.Builder(context).data(url).memoryCacheKey("social-avatar|${state.endpoint}|${state.profile?.id}|$url").diskCachePolicy(CachePolicy.DISABLED).build(),
                 "${nick}的头像", Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { failed = true }
-            ) else Text(nick.take(1).ifBlank { "友" }, style = MaterialTheme.typography.titleMedium)
+            ) else Text(nick.take(1).ifBlank { "友" }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }
@@ -125,6 +164,9 @@ internal fun shareFeatureText(context: Context, text: String) {
 
 @Composable internal fun ShareCodeDialog(title: String, url: String, hint: String, close: () -> Unit) {
     val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
+    var copied by remember(url) { mutableStateOf(false) }
     val bitmap by produceState<Bitmap?>(null, url) {
         value = withContext(Dispatchers.Default) {
             runCatching {
@@ -138,11 +180,24 @@ internal fun shareFeatureText(context: Context, text: String) {
         }
     }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            bitmap?.let { Image(it.asImageBitmap(), title, Modifier.fillMaxWidth().aspectRatio(1f)) }
-            if (bitmap == null) Text("二维码正在准备，亦可直接复制链接分享。", style = MaterialTheme.typography.bodySmall)
-            Text(hint, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { copyFeatureText(context, url) }) { Text("复制链接") }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            bitmap?.let {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                ) {
+                    Image(it.asImageBitmap(), title, Modifier.fillMaxWidth().aspectRatio(1f).padding(12.dp))
+                }
+            }
+            if (bitmap == null) Text("二维码正在准备，亦可直接复制链接分享。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            OutlinedButton(
+                onClick = { haptics.confirm(); copyFeatureText(context, url); copied = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(if (copied) "已复制链接" else "复制链接") }
         }
-    }, confirmButton = { TextButton(onClick = { shareFeatureText(context, url) }) { Text("分享") } }, dismissButton = { TextButton(onClick = close) { Text("关闭") } })
+    }, confirmButton = {
+        FilledTonalButton(onClick = { haptics.confirm(); shareFeatureText(context, url) }) { Text("分享") }
+    }, dismissButton = { TextButton(onClick = close) { Text("关闭") } })
 }

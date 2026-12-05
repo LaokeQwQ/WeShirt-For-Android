@@ -5,21 +5,27 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.Base64
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.laoke.weshirt.ui.NativeAttachmentActions
+import com.laoke.weshirt.ui.rememberUiHaptics
 import com.laoke.weshirt.ui.user.UserFeatureSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,6 +70,7 @@ private suspend fun readAssistantPhoto(resolver: ContentResolver, uri: Uri): Ass
 internal fun AssistantPhotoInput(session: UserFeatureSession, scopeKey: String, enabled: Boolean,
                                  onPhoto: (AssistantPhoto) -> Unit) {
     val context = LocalContext.current
+    val haptics = rememberUiHaptics()
     NativeAttachmentActions(enabled, scopeKey, imagesOnly = true, onError = { session.error = it },
         onMedia = { uri, cleanup ->
             if (!session.run {
@@ -77,12 +84,26 @@ internal fun AssistantPhotoInput(session: UserFeatureSession, scopeKey: String, 
             }) cleanup()
         }) { actions ->
         Box {
-            IconButton(onClick = actions.toggle, enabled = actions.enabled, modifier = Modifier.testTag("assistant-photo-input")) {
+            IconButton(
+                onClick = { haptics.tick(); actions.toggle() },
+                enabled = actions.enabled,
+                modifier = Modifier.size(48.dp).testTag("assistant-photo-input"),
+            ) {
                 Icon(Icons.Outlined.Add, "添加照片")
             }
             DropdownMenu(expanded = actions.expanded, onDismissRequest = actions.close) {
-                DropdownMenuItem(text = { Text("相机拍照") }, onClick = actions.photo, enabled = actions.enabled)
-                DropdownMenuItem(text = { Text("从相册选择") }, onClick = actions.gallery, enabled = actions.enabled)
+                DropdownMenuItem(
+                    text = { Text("相机拍照") },
+                    leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(20.dp)) },
+                    onClick = { haptics.tick(); actions.photo() },
+                    enabled = actions.enabled,
+                )
+                DropdownMenuItem(
+                    text = { Text("从相册选择") },
+                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null, Modifier.size(20.dp)) },
+                    onClick = { haptics.tick(); actions.gallery() },
+                    enabled = actions.enabled,
+                )
             }
         }
     }
@@ -90,12 +111,27 @@ internal fun AssistantPhotoInput(session: UserFeatureSession, scopeKey: String, 
 
 @Composable
 internal fun AssistantPhotoPreview(photo: AssistantPhoto, enabled: Boolean, onRemove: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().testTag("assistant-photo-preview")) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberUiHaptics()
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth().testTag("assistant-photo-preview"),
+    ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Image(photo.preview.asImageBitmap(), "待发送照片", Modifier.size(72.dp), contentScale = ContentScale.Fit)
+            Image(
+                photo.preview.asImageBitmap(),
+                "待发送照片",
+                Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
+                contentScale = ContentScale.Crop,
+            )
             Text("已添加照片", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.testTag("assistant-photo-remove")) {
+            IconButton(
+                onClick = { haptics.tick(); onRemove() },
+                enabled = enabled,
+                modifier = Modifier.size(48.dp).testTag("assistant-photo-remove"),
+            ) {
                 Icon(Icons.Outlined.Close, "移除照片")
             }
         }
