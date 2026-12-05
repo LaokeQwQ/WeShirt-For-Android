@@ -2,6 +2,8 @@ package com.laoke.weshirt.platform
 
 import com.laoke.weshirt.data.ApiException
 import com.laoke.weshirt.platform.login.recoverNativeLoginChallenge
+import com.laoke.weshirt.platform.login.requiresDingTalkOrganization
+import com.laoke.weshirt.platform.login.verifiedDingTalkJoinUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -13,6 +15,22 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NativeLoginRecoveryTest {
+    @Test fun organizationGuideOnlyAppearsForConfirmedMembershipRejection() {
+        assertTrue(requiresDingTalkOrganization(ApiException(403, "account_not_in_org", "evt_outsider", "未加入组织")))
+        for ((status, code) in listOf(403 to "forbidden", 409 to "account_link_required", 502 to "dingtalk_lookup_failed", 503 to "account_not_in_org")) {
+            assertFalse(requiresDingTalkOrganization(ApiException(status, code, "evt_other", "未完成")))
+        }
+    }
+
+    @Test fun onlyOfficialDingTalkInvitationPageCanBeOpened() {
+        val invitation = "https://h5.dingtalk.com/invite-page/index.html?corpId=example&inviteCode=fixture&dtaction=os"
+        assertEquals(invitation, verifiedDingTalkJoinUrl(invitation))
+        listOf("", invitation.replace("https:", "http:"), invitation.replace("h5.dingtalk.com", "h5.dingtalk.com.evil.example"),
+            invitation.replace("h5.dingtalk.com", "other.example@h5.dingtalk.com"), invitation.replace(".com/", ".com:444/"),
+            invitation.replace("/invite-page/index.html", "/redirect"), invitation.substringBefore('?'),
+        ).forEach { assertNull(verifiedDingTalkJoinUrl(it)) }
+    }
+
     @Test fun explicitTransientChallengeFailureCreatesOneReplacementAfterBackoff() = runTest {
         val states = mutableListOf<String>()
         val pending = async {

@@ -78,6 +78,8 @@ sealed interface ChannelLoadState {
     data class Failed(val message: String) : ChannelLoadState
 }
 
+data class DingTalkOrganizationGuide(val eventId: String, val inviteUrl: String? = null, val loading: Boolean = true)
+
 data class AppState(
     val endpoint: String = "", val building: String = "", val buildings: List<Building> = emptyList(),
     val machines: List<Machine> = emptyList(), val tasks: List<LaundryTask> = emptyList(),
@@ -96,6 +98,7 @@ data class AppState(
     val announcementsOn: Boolean = true, val telemetryOn: Boolean = false, val notificationsOn: Boolean = false,
     val favoriteRemindersOn: Boolean = false, val reminderStart: String = "19:00", val reminderEnd: String = "22:00",
     val authReady: Boolean = true, val sessionRestoring: Boolean = false, val authError: String? = null,
+    val dingTalkOrganizationGuide: DingTalkOrganizationGuide? = null,
     val boardFromCache: Boolean = false, val assistant: AssistantSnapshot = AssistantSnapshot(),
     /** Local receipt time of a successful authenticated task refresh, separate from the public board. */
     val tasksUpdatedAt: Long? = null, val tasksRefreshFailed: Boolean = false,
