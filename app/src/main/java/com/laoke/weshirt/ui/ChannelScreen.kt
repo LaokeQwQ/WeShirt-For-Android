@@ -43,8 +43,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.laoke.weshirt.AppViewModel
 import com.laoke.weshirt.data.*
 import kotlinx.coroutines.Dispatchers
@@ -327,7 +327,7 @@ import java.util.UUID
                             if (message.avatar.isNotBlank()) AsyncImage(
                                 ImageRequest.Builder(context).data(message.avatar)
                                     .memoryCacheKey("avatar|${scope.endpoint}|${scope.profileId}|${message.avatar}")
-                                    .diskCachePolicy(coil.request.CachePolicy.DISABLED).build(),
+                                    .diskCachePolicy(coil3.request.CachePolicy.DISABLED).build(),
                                 "${message.nick}的头像",
                                 Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
@@ -768,7 +768,7 @@ private fun decodeMedia(context: android.content.Context, uri: Uri): Pair<ByteAr
             val request = remember(local, scope.endpoint, scope.profileId, message.mediaId) {
                 ImageRequest.Builder(context).data(local)
                     .memoryCacheKey("media|${scope.endpoint}|${scope.profileId}|${message.mediaId}")
-                    .diskCachePolicy(coil.request.CachePolicy.DISABLED).build()
+                    .diskCachePolicy(coil3.request.CachePolicy.DISABLED).build()
             }
             AsyncImage(request, "频道图片", Modifier.fillMaxWidth().heightIn(max = 400.dp).clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Fit, onError = { error = failure })
         }

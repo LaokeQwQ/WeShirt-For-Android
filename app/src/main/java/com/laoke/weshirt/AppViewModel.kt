@@ -114,7 +114,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 resetChannelRequests(); metadata.clear(); assistantPreloader.clear()
                 clearLocalTaskReceipts()
                 platform.clearLocal()
-                coil.Coil.imageLoader(app).memoryCache?.clear()
+                coil3.SingletonImageLoader.get(app).memoryCache?.clear()
                 _state.update { it.clearChannelData().copy(profile = null, tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false,
                     savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, queueNotices = emptyList(), social = JSONObject(), access = JSONObject(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
                 refresh()
@@ -210,7 +210,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
                 getApplication<Application>().getSharedPreferences("native_login_origin", 0).edit().clear().commit()
                 platform.beforeSessionCleared()
                 session.clear()
-                coil.Coil.imageLoader(getApplication()).memoryCache?.clear()
+                coil3.SingletonImageLoader.get(getApplication<Application>()).memoryCache?.clear()
                 _state.update { AppState(endpoint = url, appearance = it.appearance, palette = it.palette, notificationsOn = platform.notificationsEnabled, announcementsOn = prefs.getBoolean("announcements", true)) }
             }
             api.baseUrl = url; prefs.edit().putString("endpoint", url).apply()
@@ -1119,7 +1119,7 @@ class AppViewModel @JvmOverloads constructor(app: Application, client: OkHttpCli
             api.logout()
         } finally {
             session.clear(); platform.clearLocal()
-            coil.Coil.imageLoader(getApplication()).memoryCache?.clear()
+            coil3.SingletonImageLoader.get(getApplication<Application>()).memoryCache?.clear()
             _state.update { it.clearChannelData().copy(profile = null, tasks = emptyList(), tasksUpdatedAt = null, tasksRefreshFailed = false,
                 savedLaundryTasks = emptyList(), savedLaundrySyncedAt = null, social = JSONObject(), access = JSONObject(), queueNotices = emptyList(), favorites = emptySet(), queues = emptyList(), favoriteRemindersOn = false, reminderStart = "19:00", reminderEnd = "22:00", assistant = AssistantSnapshot(), notificationsOn = platform.notificationsEnabled, authReady = true, sessionRestoring = false, authError = null) }
         }

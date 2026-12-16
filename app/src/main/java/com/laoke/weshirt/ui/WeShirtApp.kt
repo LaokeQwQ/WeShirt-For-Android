@@ -420,6 +420,6 @@ private data class NavTabSpec(
             view.setLineSpacing(if (assistantReply) with(density) { 3.dp.toPx() } else 6f, if (assistantReply) 1.24f else 1.1f)
             markwon.setParsedMarkdown(view, formatted)
         })
-        images.forEach { address -> coil.compose.AsyncImage(coil.request.ImageRequest.Builder(context).data(address).size(1200).build(), "Markdown 图片", Modifier.fillMaxWidth().heightIn(max = 420.dp)) }
+        images.forEach { address -> coil3.compose.AsyncImage(coil3.request.ImageRequest.Builder(context).data(address).size(1200, 1200).build(), "Markdown 图片", Modifier.fillMaxWidth().heightIn(max = 420.dp)) }
     }
 }
