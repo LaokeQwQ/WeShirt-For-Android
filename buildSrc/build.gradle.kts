@@ -15,7 +15,7 @@ java {
 dependencies {
     // Keep the application plugin and instrumentation API in one classloader.
     implementation("com.android.tools.build:gradle:9.5.3")
-    val kotlinVersion = "2.4.21"
+    val kotlinVersion = "2.5.0"
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
     implementation("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlinVersion")
     implementation("org.ow2.asm:asm:9.11.1")
