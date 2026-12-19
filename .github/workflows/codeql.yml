@@ -22,9 +22,9 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
       - run: chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --no-build-cache --rerun-tasks -Pkotlin.incremental=false
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4

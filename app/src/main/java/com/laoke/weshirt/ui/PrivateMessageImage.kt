@@ -21,9 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.laoke.weshirt.data.ApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -73,7 +73,7 @@ internal fun PrivateMessageImage(messageId: String, mediaId: String, origin: Str
         val local = file
         if (local != null && failed == null) {
             val request = remember(local) {
-                ImageRequest.Builder(context).data(local).size(960).memoryCachePolicy(CachePolicy.DISABLED)
+                ImageRequest.Builder(context).data(local).size(960, 960).memoryCachePolicy(CachePolicy.DISABLED)
                     .diskCachePolicy(CachePolicy.DISABLED).build()
             }
             AsyncImage(

@@ -13,9 +13,13 @@ java {
 }
 
 dependencies {
-    implementation("com.android.tools.build:gradle-api:8.13.2")
-    implementation("org.ow2.asm:asm:9.8")
-    implementation("org.ow2.asm:asm-tree:9.8")
+    // Keep the application plugin and instrumentation API in one classloader.
+    implementation("com.android.tools.build:gradle:9.5.3")
+    val kotlinVersion = "2.4.21"
+    implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
+    implementation("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlinVersion")
+    implementation("org.ow2.asm:asm:9.11.1")
+    implementation("org.ow2.asm:asm-tree:9.11.1")
     testImplementation("junit:junit:4.13.2")
     // Read the exact upstream bytes in regression tests; never load its Android classes.
     testRuntimeOnly("com.umeng.umsdk:umdid:1.1.0")
@@ -32,6 +36,7 @@ gradlePlugin {
 
 tasks.test {
     useJUnit()
+    inputs.files("../gradle/wrapper/gradle-wrapper.properties", "../build.gradle.kts", "build.gradle.kts")
     // Gradle ProjectBuilder's in-process fixture needs access to ClassLoader on JDK 17+.
-    jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED")
+    jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED")
 }
