@@ -6,20 +6,21 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class GradleWrapperTest {
     @Test
-    public void buildLogicUsesMatchingAndroidPluginApi() throws IOException {
-        String root = Files.readString(Path.of("../build.gradle.kts"));
-        var plugin = Pattern.compile(Pattern.quote("id(\"com.android.application\") version \"") + "([0-9.]+)\"").matcher(root);
-        assertTrue("Missing Android plugin version", plugin.find());
+    public void buildLogicProvidesTheOnlyAndroidPluginVersion() throws IOException {
         String buildLogic = Files.readString(Path.of("build.gradle.kts"));
-        String expected = "com.android.tools.build:gradle-api:" + plugin.group(1);
-        assertTrue("buildSrc must use " + expected, buildLogic.contains("\"" + expected + "\""));
+        assertTrue(buildLogic.contains("implementation(\"com.android.tools.build:gradle:"));
+        assertFalse(buildLogic.contains("com.android.tools.build:gradle-api:"));
+        for (String path : new String[] {"../build.gradle.kts", "../app/build.gradle.kts"}) {
+            String script = Files.readString(Path.of(path));
+            assertFalse("AGP already comes from buildSrc", script.contains("id(\"com.android.application\") version"));
+        }
     }
 
     @Test
